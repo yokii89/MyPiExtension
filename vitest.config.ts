@@ -10,6 +10,8 @@ export default defineConfig({
 			"packages/yoki-ui/test/*.test.ts",
 			"packages/yoki-ui/node_modules/**",
 			"packages/yoki-mcp-adapter/**",
+			// pi-subagents maintains a separate test configuration for its vendored upstream source.
+			"packages/pi-subagents/**",
 		],
 		setupFiles: ["./test/setup.ts"],
 		// setup.ts performs ~9 dynamic `await import(...)` calls inside beforeEach
@@ -71,6 +73,7 @@ export default defineConfig({
 				"packages/yoki-test-utils/**",
 				// Vendored / separately-tested packages — not gated by this suite.
 				"packages/pi-telegram-main/**",
+				"packages/pi-subagents/**",
 				"packages/yoki-skills/**",
 				"packages/yoki-newapi/**",
 				"packages/yoki-ui/**",

@@ -31,6 +31,8 @@
 		"packages/yoki-newapi/**",
 		"packages/yoki-skills/**",
 		"packages/yoki-ui/**",
-		"packages/yoki-mcp-adapter/**"
+		"packages/yoki-mcp-adapter/**",
+		"packages/pi-subagents/test/**",
+		"packages/pi-subagents/vitest.config.ts"
 	]
 }

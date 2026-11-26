@@ -50,6 +50,9 @@ thoughts/
 # Agent plan drafts (ZCode local session state)
 .zcode/
 
+# Local validation scripts and artifacts
+/.tmp-live/
+
 # Package specific
 .npm/
 coverage/
