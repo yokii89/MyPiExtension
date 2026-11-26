@@ -409,14 +409,23 @@ describe("cleanupWorktree — failure path", () => {
     // either way; what matters is that cleanup does not reject out of the
     // manager's settle path and take the whole record down with it.
     const wt = (await createWorktree(pi, repoDir, "corrupt"))!;
-    writeFileSync(join(wt.path, "work.txt"), "agent output");
-    // Break the worktree's link back to the repo.
-    writeFileSync(join(wt.path, ".git"), "gitdir: /nonexistent/path/that/is/not/a/repo");
+    try {
+      writeFileSync(join(wt.path, "work.txt"), "agent output");
+      // Git marks .git hidden on Windows: r+ writes it without the O_CREAT flag
+      // that makes opening an existing hidden file with the default "w" fail.
+      writeFileSync(join(wt.path, ".git"), `gitdir: ${join(repoDir, "missing-git-dir")}\n`, { flag: "r+" });
+      expect(existsSync(wt.path)).toBe(true);
+      const exec = vi.spyOn(pi, "exec");
 
-    const result = await cleanupWorktree(pi, repoDir, wt, "corrupted agent");
+      const result = await cleanupWorktree(pi, repoDir, wt, "corrupted agent");
 
-    expect(result.hasChanges).toBe(false);
-    expect(result.branch).toBeUndefined();
+      expect(result.hasChanges).toBe(false);
+      expect(result.branch).toBeUndefined();
+      expect(exec).toHaveBeenCalledWith("git", ["worktree", "remove", "--force", wt.path], expect.any(Object));
+    } finally {
+      // Git cannot remove a worktree whose .git points elsewhere.
+      rmSync(wt.path, { recursive: true, force: true });
+    }
   });
 
   it("reports no changes when the preservation commit fails", async () => {

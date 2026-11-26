@@ -165,6 +165,8 @@ export interface AgentTombstone {
   id: string;
   type: SubagentType;
   description: string;
+  /** Original task retained when the conversation is reopened. */
+  prompt?: string;
   /** Always set — a record with no session file is never tombstoned. */
   sessionFile: string;
   completedAt: number;
@@ -201,6 +203,8 @@ export interface AgentRecord {
    */
   alias?: string;
   description: string;
+  /** Original requested task, useful when its transcript is unavailable. */
+  prompt?: string;
   status: "queued" | "running" | "completed" | "steered" | "aborted" | "stopped" | "error";
   result?: string;
   error?: string;

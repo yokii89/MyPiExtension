@@ -10,6 +10,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { VIEW_SESSION_OWNER_ENTRY_TYPE } from "@pidesk/view-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/agent-runner.js", async () => {
@@ -18,8 +20,8 @@ vi.mock("../src/agent-runner.js", async () => {
 });
 
 import { AgentManager } from "../src/agent-manager.js";
-import { agentRecordEntryData, worktreeLost } from "../src/agent-record-entry.js";
-import { runAgent } from "../src/agent-runner.js";
+import { type AgentRecordEntryData, agentRecordEntryData, worktreeLost } from "../src/agent-record-entry.js";
+import { resumeAgent, runAgent } from "../src/agent-runner.js";
 import subagentsExtension from "../src/index.js";
 import type { AgentRecord } from "../src/types.js";
 import { createWorkflowHost } from "../src/workflow/host.js";
@@ -39,7 +41,7 @@ beforeEach(() => {
   hermetic = hermeticDir({ settings: { schedulingEnabled: false, outputTranscript: false } });
   sessionDir = mkdtempSync(join(tmpdir(), "pi-evicted-resume-"));
   sessionFile = join(sessionDir, "child.jsonl");
-  writeFileSync(sessionFile, "");
+  writeFileSync(sessionFile, `${JSON.stringify({ type: "session", version: 3, id: "child", timestamp: new Date().toISOString(), cwd: process.cwd() })}\n`);
   vi.mocked(runAgent).mockReset();
 });
 
@@ -54,13 +56,13 @@ afterEach(async () => {
 });
 
 /** A finished run whose session was saved to `file` (or kept in memory, for undefined). */
-function settleWith(text: string, file: string | undefined) {
+function settleWith(text: string, file: string | undefined, sessionManager?: SessionManager) {
   vi.mocked(runAgent).mockImplementation(async (_ctx, _type, _prompt, options: any) => {
     const session = {
       dispose: vi.fn(),
       messages: [],
       subscribe: vi.fn(() => () => {}),
-      sessionManager: { getSessionFile: () => file },
+      sessionManager: sessionManager ?? { getSessionFile: () => file },
     } as any;
     options.onSessionCreated?.(session);
     return { responseText: text, session, aborted: false, steered: false };
@@ -94,6 +96,104 @@ async function finishedAgent(branch: any[], { inMemory = false } = {}): Promise<
 }
 
 describe("Agent({ resume }) once the live record is gone", () => {
+  it("writes one owner marker across repeated tombstone resumes", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "Date"] });
+    const branch: Array<{ customType: string; data: AgentRecordEntryData }> = [];
+    const childSession = SessionManager.open(sessionFile);
+    settleWith("FIRST-RUN", sessionFile, childSession);
+    const { agent, lifecycle, manager } = boot(branch);
+    const first = await agent({ prompt: "Original task A", run_in_background: false });
+
+    const ownerEntries = () => childSession.getBranch().filter(entry =>
+      entry.type === "custom" && entry.customType === VIEW_SESSION_OWNER_ENTRY_TYPE,
+    );
+    expect(ownerEntries().map(entry => entry.data)).toEqual([{ panelId: "subagents", rootSessionId: "s1" }]);
+
+    for (const prompt of ["Continuation B", "Continuation C"]) {
+      vi.advanceTimersByTime(11 * 60_000);
+      expect(manager.getRecord(first.details.agentId)).toBeUndefined();
+      settleWith("RESUMED-RUN", sessionFile, childSession);
+      await lifecycle.get("input")({ type: "input", text: `@explore ${prompt}`, source: "interactive" }, ctx());
+      await manager.waitForAll();
+    }
+
+    expect(ownerEntries()).toHaveLength(1);
+    expect(ownerEntries()[0].data).toEqual({ panelId: "subagents", rootSessionId: "s1" });
+    const latest = branch.at(-1)!.data;
+    expect(latest).toMatchObject({ prompt: "Original task A", rootSessionId: "s1" });
+  });
+
+  it("serializes prompt and ownership fields in the persisted record shape", () => {
+    const serialized = agentRecordEntryData({
+      id: "child", type: "Explore", description: "worker", status: "completed", startedAt: 1,
+      prompt: "Original task A", rootSessionId: "s1", parentAgentId: "parent", workflowId: "wf-1",
+      toolUses: 0, lifetimeUsage: { input: 0, output: 0, cacheWrite: 0, cost: 0 },
+      ownUsage: { input: 0, output: 0, cacheWrite: 0, cost: 0 }, compactionCount: 0,
+    });
+    expect(serialized).toMatchObject({
+      prompt: "Original task A", rootSessionId: "s1", parentAgentId: "parent", workflowId: "wf-1",
+    });
+  });
+
+  it.each([false, true])("keeps the original task when reopening in background=%s", async (isBackground) => {
+    const branch: Array<{ customType: string; data: AgentRecordEntryData }> = [];
+    const id = await finishedAgent(branch);
+
+    settleWith("RESUMED-RUN", sessionFile);
+    const { agent, manager } = boot(branch);
+    await agent({ prompt: "Continuation B", resume: id, run_in_background: isBackground });
+    await manager.getRecord(id).promise;
+
+    expect(vi.mocked(runAgent).mock.lastCall![2]).toBe("Continuation B");
+    expect(manager.getRecord(id).prompt).toBe("Review the change.");
+    expect(branch.filter(entry => entry.data.id === id).at(-1)?.data.prompt).toBe("Review the change.");
+  });
+
+  it("uses the continuation as the task when an older saved record has no prompt", async () => {
+    const branch: Array<{ customType: string; data: AgentRecordEntryData }> = [];
+    const id = await finishedAgent(branch);
+    for (const entry of branch) delete entry.data.prompt;
+
+    settleWith("RESUMED-RUN", sessionFile);
+    const { agent } = boot(branch);
+    await agent({ prompt: "Continuation B", resume: id, run_in_background: false });
+
+    expect(branch.filter(entry => entry.data.id === id).at(-1)?.data.prompt).toBe("Continuation B");
+  });
+
+  it("keeps the original task on an in-memory resume", async () => {
+    const branch: Array<{ customType: string; data: AgentRecordEntryData }> = [];
+    settleWith("FIRST-RUN", sessionFile);
+    const { agent } = boot(branch);
+    const first = await agent({ prompt: "Original task A", run_in_background: false });
+    vi.mocked(resumeAgent).mockResolvedValue({ text: "RESUMED-RUN", aborted: false, steered: false });
+
+    await agent({ prompt: "Continuation B", resume: first.details.agentId, run_in_background: false });
+
+    expect(vi.mocked(resumeAgent).mock.lastCall![1]).toBe("Continuation B");
+    expect(branch.at(-1)?.data.prompt).toBe("Original task A");
+  });
+
+  it("keeps the original task through mention tombstone recovery", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "Date"] });
+    const branch: Array<{ customType: string; data: AgentRecordEntryData }> = [];
+    settleWith("FIRST-RUN", sessionFile);
+    const { agent, lifecycle, manager } = boot(branch);
+    const first = await agent({ prompt: "Original task A", run_in_background: false });
+    vi.advanceTimersByTime(11 * 60_000);
+    expect(manager.getRecord(first.details.agentId)).toBeUndefined();
+
+    settleWith("RESUMED-RUN", sessionFile);
+    await lifecycle.get("input")({ type: "input", text: "@explore Continuation B", source: "interactive" }, ctx());
+    await manager.waitForAll();
+    const reopened = manager.getRecord(branch.at(-1)!.data.id);
+    expect(reopened).toBeDefined();
+
+    expect(vi.mocked(runAgent).mock.lastCall![2]).toBe("Continuation B");
+    expect(reopened.prompt).toBe("Original task A");
+    expect(branch.at(-1)?.data.prompt).toBe("Original task A");
+  });
+
   it("reopens the saved session after a reload, under the same id", async () => {
     const branch: any[] = [];
     const id = await finishedAgent(branch);
@@ -447,6 +547,29 @@ describe("a workflow's resume once the manager evicted the child", () => {
   }
 
   const request = { agentId: "wf-agent-0", index: 0, prompt: "build it", label: "worker", agentType: "general-purpose" };
+
+  it("keeps the original task through repeated workflow child recovery", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "Date"] });
+    const manager = new AgentManager();
+    const host = createWorkflowHost({ pi: {} as Parameters<typeof createWorkflowHost>[0]["pi"], ctx: ctx(), manager, workflowId: "wf-1" });
+    try {
+      settleWith("FIRST-RUN", sessionFile);
+      await host.spawnAgent({ ...request, prompt: "Original task A" });
+      const id = manager.listAgents()[0].id;
+
+      for (const prompt of ["Continuation B", "Continuation C"]) {
+        vi.advanceTimersByTime(11 * 60_000);
+        expect(manager.getRecord(id)).toBeUndefined();
+        settleWith("RESUMED-RUN", sessionFile);
+        expect(await host.resumeAgent?.(request.agentId, prompt)).toMatchObject({ ok: true });
+
+        expect(vi.mocked(runAgent).mock.lastCall![2]).toBe(prompt);
+        expect(agentRecordEntryData(manager.getRecord(id)!).prompt).toBe("Original task A");
+      }
+    } finally {
+      await manager.dispose();
+    }
+  });
 
   it("reopens the child's saved session under the same id, still owned by the run", async () => {
     const stub = evictingManager(sessionFile);

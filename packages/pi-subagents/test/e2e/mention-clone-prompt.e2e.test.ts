@@ -70,7 +70,7 @@ describe("mention clone system prompt against a real parent session", () => {
    */
   async function run(shape: Shape, cwdName = "project") {
     const cwd = join(root, cwdName);
-    mkdirSync(cwd);
+    mkdirSync(cwd, { recursive: true });
     const agentDir = join(root, "agent");
     mkdirSync(agentDir);
     writeFileSync(join(cwd, "AGENTS.md"), "PROJECT-RULES-TEXT");

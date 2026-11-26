@@ -518,12 +518,9 @@ export default function (pi: ExtensionAPI) {
     // Everything below is for the session's own agents only. Owned children —
     // nested, or a workflow's — report to the model through their owner: the
     // parent's scoped tools, or the workflow's card, notification and dialog.
-    // Keep them out of the transcript, notification, and UI channels.
+    // Keep them out of the completion notification and top-level UI channels.
+    // Their history is saved independently by onRecordSettled below.
     if (!isTopLevelAgent(record)) return;
-
-    // Persist the final record: get_subagent_result answers from it once the
-    // live record is gone, and other extensions reconstruct history from it.
-    pi.appendEntry<AgentRecordEntryData>(AGENT_RECORD_ENTRY_TYPE, agentRecordEntryData(record));
 
     // Skip notification if result was already consumed via get_subagent_result
     if (record.resultConsumed) {
@@ -621,6 +618,17 @@ export default function (pi: ExtensionAPI) {
   });
 
   const desktopPanel = new SubagentsDesktopPanel(pi, manager, id => agentActivity.get(id)?.responseText);
+
+  // History belongs to every agent, independently of who receives its result.
+  // Foreground resumes and queued cancellations settle without onComplete.
+  manager.setOnRecordSettled(record => {
+    if (sessionEnded || !record.rootSessionId) return;
+    // A late callback must never append into a replacement session. In a
+    // direct tool invocation currentCtx may not have been bound by session_start.
+    if (currentCtx && currentCtx.sessionManager.getSessionId() !== record.rootSessionId) return;
+    pi.appendEntry<AgentRecordEntryData>(AGENT_RECORD_ENTRY_TYPE, agentRecordEntryData(record));
+    desktopPanel.refresh();
+  });
 
   function createTrackedActivity(maxTurns?: number, onStreamUpdate?: () => void) {
     return createActivityTracker(maxTurns, () => {
@@ -1018,7 +1026,7 @@ export default function (pi: ExtensionAPI) {
         // exception — both come from a tombstone this extension wrote.
         const id = spawnResolved(pi, ctx, reopen.type, mention.message, {
           description: entry.description,
-          reclaim: { handle: entry.handle, alias: entry.alias },
+          reclaim: { handle: entry.handle, alias: entry.alias, prompt: entry.prompt },
           resumeSessionFile: entry.sessionFile,
           isBackground: true,
         });
@@ -1748,7 +1756,7 @@ Terse command-style prompts produce shallow, generic work.
     ]) {
       try {
         if (!existsSync(path)) continue;
-        const text = readFileSync(path, "utf-8").trim();
+        const text = readFileSync(path, "utf-8").replace(/\r\n/g, "\n").trim();
         if (text) return renderToolDescriptionTemplate(text);
         console.warn(`[pi-subagents] ${path} is empty — ignoring`);
       } catch (err) {
@@ -1989,13 +1997,13 @@ Terse command-style prompts produce shallow, generic work.
         && manager.getRecord(callParams.resume) === undefined
         ? findAgentRecordEntry(ctx, callParams.resume)
         : undefined;
-      let reopenOptions: { resumeSessionFile: string; reclaim: { id: string; handle?: string; alias?: string } } | undefined;
+      let reopenOptions: { resumeSessionFile: string; reclaim: { id: string; handle?: string; alias?: string; prompt?: string } } | undefined;
       if (saved !== undefined) {
         const reopen = reopenTarget(saved.type, saved.sessionFile, saved.worktreeLost);
         if (!reopen.ok) return textResult(`Agent "${saved.id}" cannot be resumed — ${reopen.reason}.`);
         reopenOptions = {
           resumeSessionFile: reopen.sessionFile,
-          reclaim: { id: saved.id, handle: saved.handle, alias: saved.alias },
+          reclaim: { id: saved.id, handle: saved.handle, alias: saved.alias, prompt: saved.prompt },
         };
       }
       const params: typeof callParams = saved === undefined ? callParams : {
@@ -2295,10 +2303,6 @@ Terse command-style prompts produce shallow, generic work.
         if (!record) {
           return textResult(`Failed to resume agent "${params.resume}".`);
         }
-        // A foreground resume settles inline, never through the completion
-        // callback, so persist its outcome here: get_subagent_result must find
-        // this run's result, not the earlier run's, once the live record is gone.
-        pi.appendEntry<AgentRecordEntryData>(AGENT_RECORD_ENTRY_TYPE, agentRecordEntryData(record));
         // A failed resume surfaces the error, plus any partial output THIS
         // resume produced (never the previous turn's answer, #144).
         if (record.status === "error") {

@@ -247,10 +247,13 @@ describe("toolDescriptionMode", () => {
     expect(desc).not.toContain("}}");
   });
 
-  it("the shipped example template renders byte-identical to the full description", async () => {
+  it.each([
+    { name: "LF", eol: "\n" },
+    { name: "CRLF", eol: "\r\n" },
+  ])("the shipped $name example template renders byte-identical to the full description", async ({ eol }) => {
     // Guards examples/agent-tool-description.md against going stale: it must
     // reproduce the full description exactly. If you edit one, edit the other.
-    const example = readFileSync(EXAMPLE_TEMPLATE, "utf-8");
+    const example = readFileSync(EXAMPLE_TEMPLATE, "utf-8").replace(/\r\n/g, "\n").replace(/\n/g, eol);
     const tools = setup({ toolDescriptionMode: "custom" }, () => {
       writeFileSync(join(tmpDir, ".pi", "agent-tool-description.md"), example);
     });

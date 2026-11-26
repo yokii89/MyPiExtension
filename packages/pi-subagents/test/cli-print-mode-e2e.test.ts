@@ -15,14 +15,19 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire, findPackageJSON } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
-const PI_PKG = join(REPO, "node_modules", "@earendil-works", "pi-coding-agent");
-const PI_CLI = join(PI_PKG, JSON.parse(readFileSync(join(PI_PKG, "package.json"), "utf-8")).bin.pi);
+const require = createRequire(import.meta.url);
+// Pi exports only an ESM entry and does not export package.json. Native package
+// discovery supports both hoisted installs and those local to this workspace.
+const PI_MANIFEST = findPackageJSON("@earendil-works/pi-coding-agent", import.meta.url);
+if (!PI_MANIFEST) throw new Error("Cannot resolve the installed pi-coding-agent package");
+const PI_CLI = require.resolve(join(dirname(PI_MANIFEST), JSON.parse(readFileSync(PI_MANIFEST, "utf-8")).bin.pi));
 
 const LIVE = /^(1|true|yes)$/i.test(process.env.PI_E2E_LIVE ?? "");
 

@@ -41,7 +41,8 @@
  * what you register in `beforeRun` and which `subagent_type` the `Agent` call
  * names. See `test/subagents-print-mode-e2e.test.ts` for usage.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -266,6 +267,16 @@ function toAssistantMessage(reply: FauxReply): AssistantMessage {
 const DEFAULT_SYSTEM_PROMPT =
   "You are a headless orchestrator. Use the Agent tool to delegate, then report the result.";
 
+/** Shutdown can leave a detached git prune briefly holding the directory on Windows. */
+export async function removeTempDir(path: string): Promise<void> {
+  await rm(path, {
+    recursive: true,
+    force: true,
+    maxRetries: process.platform === "win32" ? 5 : 0,
+    retryDelay: 100,
+  });
+}
+
 function isLive(options: RunPrintModeOptions): boolean {
   // An explicit `false` wins over the env var — the env var is a blanket switch,
   // and a suite that pins itself faux is stating something the switch can't know.
@@ -298,6 +309,23 @@ export async function runPrintMode(options: RunPrintModeOptions): Promise<PrintM
     process.env.PI_CODING_AGENT_DIR = hermeticDir;
     process.env.HOME = hermeticDir;
   }
+
+  const restoreEnvironment = async () => {
+    // Restore cwd before removing the temp dir (can't rm the dir you're in).
+    try {
+      process.chdir(prevCwd);
+    } catch {
+      /* ignore */
+    }
+    if (isolateGlobals) {
+      if (prevAgentDir == null) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+      if (prevHome == null) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      if (hermeticDir) await removeTempDir(hermeticDir);
+    }
+    if (ownsCwd) await removeTempDir(cwd);
+  };
 
   // --- model backend ---
   let faux: ReturnType<typeof registerFauxProvider> | undefined;
@@ -372,7 +400,19 @@ export async function runPrintMode(options: RunPrintModeOptions): Promise<PrintM
     noThemes: true,
     noContextFiles: true,
   });
-  await loader.reload();
+  try {
+    await loader.reload();
+    const { errors } = loader.getExtensions();
+    if (errors.length > 0) {
+      throw new Error(
+        `print-mode runner failed to load extensions:\n${errors.map(({ path, error }) => `${path}: ${error}`).join("\n")}`,
+      );
+    }
+  } catch (error) {
+    faux?.unregister();
+    await restoreEnvironment();
+    throw error;
+  }
   // What pi's CLI does with `--name=value` once the extensions are loaded.
   for (const [name, value] of Object.entries(options.flags ?? {})) {
     loader.getExtensions().runtime.flagValues.set(name, value);
@@ -469,20 +509,7 @@ export async function runPrintMode(options: RunPrintModeOptions): Promise<PrintM
     }
     faux?.unregister();
     delete (globalThis as Record<symbol, unknown>)[MANAGER_KEY];
-    // Restore cwd before removing the temp dir (can't rm the dir you're in).
-    try {
-      process.chdir(prevCwd);
-    } catch {
-      /* ignore */
-    }
-    if (isolateGlobals) {
-      if (prevAgentDir == null) delete process.env.PI_CODING_AGENT_DIR;
-      else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
-      if (prevHome == null) delete process.env.HOME;
-      else process.env.HOME = prevHome;
-      if (hermeticDir) rmSync(hermeticDir, { recursive: true, force: true });
-    }
-    if (ownsCwd) rmSync(cwd, { recursive: true, force: true });
+    await restoreEnvironment();
   };
 
   // --- drive the turn under a wall-clock guard ---

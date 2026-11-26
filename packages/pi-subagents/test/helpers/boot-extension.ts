@@ -50,7 +50,10 @@ export function makePi(flags: Record<string, boolean | string> = {}): BootedPi {
     registerCommand: vi.fn((name: string, command: any) => commands.set(name, command)),
     registerFlag: vi.fn((name: string, options: any) => registeredFlags.set(name, options)),
     getFlag: vi.fn((name: string) => flags[name]),
-    on: vi.fn((event: string, handler: any) => lifecycle.set(event, handler)),
+    on: vi.fn((event: string, handler: any) => {
+      lifecycle.set(event, handler);
+      return () => { if (lifecycle.get(event) === handler) lifecycle.delete(event); };
+    }),
     events: {
       emit: vi.fn(),
       on: vi.fn(() => vi.fn()),
@@ -123,6 +126,7 @@ export function hermeticDir(opts: {
   const prevCwd = process.cwd();
   const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
   const prevHome = process.env.HOME;
+  const prevUserProfile = process.env.USERPROFILE;
 
   mkdirSync(join(dir, ".pi"), { recursive: true });
   if (opts.settings) {
@@ -137,6 +141,7 @@ export function hermeticDir(opts: {
 
   process.env.PI_CODING_AGENT_DIR = agentDir;
   process.env.HOME = agentDir;
+  process.env.USERPROFILE = agentDir;
   process.chdir(dir);
 
   return {
@@ -147,6 +152,8 @@ export function hermeticDir(opts: {
       else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
       if (prevHome == null) delete process.env.HOME;
       else process.env.HOME = prevHome;
+      if (prevUserProfile == null) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = prevUserProfile;
       rmSync(dir, { recursive: true, force: true });
       rmSync(agentDir, { recursive: true, force: true });
     },

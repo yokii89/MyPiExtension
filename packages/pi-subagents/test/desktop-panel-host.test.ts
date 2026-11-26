@@ -1,13 +1,14 @@
 /** Exercises the actual ViewSDK over a local pipe/socket, without a model or PiDesk UI. */
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type ExtensionContext, SessionManager } from "@earendil-works/pi-coding-agent";
 import {
   acquireProcessViewClient, disposeProcessViewClient, processViewClientRefCount,
-  releaseProcessViewClient, VIEW_HOST_CAPABILITIES, VIEW_LIMITS, VIEW_PROTOCOL_VERSION,
+  releaseProcessViewClient, VIEW_HOST_CAPABILITIES, VIEW_LIMITS, VIEW_PROTOCOL_VERSION, VIEW_SESSION_OWNER_ENTRY_TYPE,
   type ViewEvent, type ViewOpenPayload,
 } from "@pidesk/view-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,7 +31,7 @@ function record(id: string, rootSessionId: string): AgentRecord {
 }
 
 function context(id: string): ExtensionContext {
-  return { sessionManager: { getSessionId: () => id, getBranch: () => [] } } as unknown as ExtensionContext;
+  return { sessionManager: { getSessionId: () => id, getSessionName: () => undefined, getBranch: () => [] }, isIdle: () => true } as unknown as ExtensionContext;
 }
 
 describe("SubagentsDesktopPanel with the real ViewSDK", () => {
@@ -41,6 +42,9 @@ describe("SubagentsDesktopPanel with the real ViewSDK", () => {
   let panel: SubagentsDesktopPanel;
   let records: AgentRecord[];
   let emitter: EventEmitter;
+  let lifecycle: EventEmitter;
+  let capabilities: string[];
+  let tempDirs: string[];
   let manager: {
     listAgents: () => AgentRecord[];
     getRecord: (id: string) => AgentRecord | undefined;
@@ -54,10 +58,16 @@ describe("SubagentsDesktopPanel with the real ViewSDK", () => {
     auth = [];
     records = [record("a", "main-a"), record("b", "main-b")];
     emitter = new EventEmitter();
-    const pi: Pick<ExtensionAPI, "events"> = { events: {
-      emit: (event, data) => { emitter.emit(event, data); },
-      on: (event, handler) => { emitter.on(event, handler); return () => { emitter.off(event, handler); }; },
-    } };
+    lifecycle = new EventEmitter();
+    capabilities = [...VIEW_HOST_CAPABILITIES, "view-agent-workspace"];
+    tempDirs = [];
+    const pi: Pick<ExtensionAPI, "events" | "on"> = {
+      events: {
+        emit: (event, data) => { emitter.emit(event, data); },
+        on: (event, handler) => { emitter.on(event, handler); return () => { emitter.off(event, handler); }; },
+      },
+      on: (event, handler) => { lifecycle.on(event, handler); return () => { lifecycle.off(event, handler); }; },
+    };
     manager = {
       listAgents: () => records,
       getRecord: id => records.find(r => r.id === id),
@@ -96,7 +106,7 @@ describe("SubagentsDesktopPanel with the real ViewSDK", () => {
             auth.push(message);
             socket.write(`${JSON.stringify({
               v: VIEW_PROTOCOL_VERSION, id: "", type: "hello", payload: {
-                protocol: VIEW_PROTOCOL_VERSION, placements: ["panel"], capabilities: VIEW_HOST_CAPABILITIES, limits: VIEW_LIMITS,
+                protocol: VIEW_PROTOCOL_VERSION, placements: ["panel"], capabilities, limits: VIEW_LIMITS,
               },
             })}\n`);
           } else {
@@ -118,6 +128,7 @@ describe("SubagentsDesktopPanel with the real ViewSDK", () => {
     disposeProcessViewClient();
     for (const socket of sockets) socket.destroy();
     await new Promise<void>(resolve => { server.close(() => resolve()); });
+    await Promise.all(tempDirs.map(directory => rm(directory, { recursive: true, force: true })));
     vi.unstubAllEnvs();
   });
 
@@ -199,6 +210,7 @@ describe("SubagentsDesktopPanel with the real ViewSDK", () => {
     expect(JSON.stringify(next.payload.root)).toContain("task-b");
     expect(JSON.stringify(next.payload.root)).not.toContain("task-a");
     expect(emitter.listenerCount("subagents:completed")).toBe(1);
+    expect(lifecycle.listenerCount("message_start")).toBe(1);
     send(old.id, { type: "action", actionId: "subagents:stop" });
     send(old.id, { type: "action", actionId: "subagents:confirm-stop" });
     send(next.id, { type: "action", actionId: "subagents:refresh" });
@@ -216,6 +228,7 @@ describe("SubagentsDesktopPanel with the real ViewSDK", () => {
       panel.stop();
       expect(processViewClientRefCount()).toBe(1);
       expect(emitter.listenerCount("subagents:completed")).toBe(0);
+      expect(lifecycle.eventNames()).toEqual([]);
       expect(await peer!.ensureConnected()).not.toBeNull();
     } finally {
       releaseProcessViewClient();
@@ -231,6 +244,60 @@ describe("SubagentsDesktopPanel with the real ViewSDK", () => {
     expect(reopened.payload.sessionId).toBe("desktop-a");
     expect(reopened.payload.placementHint?.panelId).toBe("subagents");
     expect(JSON.stringify(reopened.payload.root)).not.toContain("task-b");
+  });
+
+  it("streams only the current main session and releases lifecycle subscriptions", async () => {
+    records = [];
+    const current = context("main-a");
+    panel.start(current);
+    await opened();
+    lifecycle.emit("message_start", { type: "message_start", message: { role: "user", content: "MAIN-LIVE", timestamp: 1 } }, current);
+    lifecycle.emit("message_start", { type: "message_start", message: { role: "user", content: "OTHER-PRIVATE", timestamp: 2 } }, context("main-b"));
+    await vi.waitFor(() => expect(JSON.stringify(frames.at(-1))).toContain("MAIN-LIVE"));
+    expect(JSON.stringify(frames.at(-1))).not.toContain("OTHER-PRIVATE");
+    panel.stop();
+    expect(lifecycle.eventNames()).toEqual([]);
+  });
+
+  it("shows the original task and saved result when a completed child has no transcript", async () => {
+    records[0].status = "completed";
+    records[0].prompt = "ORIGINAL-TASK";
+    records[0].result = "SAVED-ANSWER";
+    panel.start(context("main-a"));
+    const frame = await opened();
+    send(frame.id, { type: "change", nodeId: "subagents:agents", value: "a" });
+    await vi.waitFor(() => expect(JSON.stringify(frames.at(-1))).toContain("ORIGINAL-TASK"));
+    expect(JSON.stringify(frames.at(-1))).toContain("SAVED-ANSWER");
+  });
+
+  it("loads a saved child transcript using the current main session's ownership", async () => {
+    const history = SessionManager.inMemory();
+    history.appendCustomEntry(VIEW_SESSION_OWNER_ENTRY_TYPE, { panelId: "subagents", rootSessionId: "main-a" });
+    history.appendMessage({ role: "user", content: "OWNED-HISTORY", timestamp: 1 });
+    const directory = await mkdtemp(join(tmpdir(), "pi-panel-history-"));
+    tempDirs.push(directory);
+    const file = join(directory, "child.jsonl");
+    await writeFile(file, [history.getHeader(), ...history.getEntries()].map(entry => JSON.stringify(entry)).join("\n"));
+    records[0].status = "completed";
+    records[0].sessionFile = file;
+    panel.start(context("main-a"));
+    const frame = await opened();
+    send(frame.id, { type: "change", nodeId: "subagents:agents", value: "a" });
+    await vi.waitFor(() => expect(JSON.stringify(frames.at(-1))).toContain("OWNED-HISTORY"));
+    expect(records[0].session).toBeUndefined();
+  });
+
+  it("offers only an upgrade message on a Host without workspace support", async () => {
+    capabilities = capabilities.filter(capability => capability !== "view-agent-workspace");
+    panel.start(context("main-a"));
+    const frame = await opened();
+    expect(frame.payload.root?.type).toBe("text");
+    expect(frame.payload.actions?.map(action => action.id)).toEqual(["subagents:refresh"]);
+    send(frame.id, { type: "action", actionId: "subagents:stop" });
+    send(frame.id, { type: "action", actionId: "subagents:confirm-stop" });
+    send(frame.id, { type: "action", actionId: "subagents:refresh" });
+    await vi.waitFor(() => expect(frames.filter(candidate => candidate.type === "update").length).toBeGreaterThan(1));
+    expect(manager.abort).not.toHaveBeenCalled();
   });
 
   it("does not publish a global/worker panel or retain a client without a Host session", () => {

@@ -1,0 +1,672 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Subagents · PiDesk 协作工作区</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #17181c;
+      --sidebar: #1b1c20;
+      --surface: #202126;
+      --surface-raised: #26282e;
+      --canvas: #1a1b1f;
+      --hover: #2c2e35;
+      --border: #33353d;
+      --border-soft: #2b2d34;
+      --text: #e8eaef;
+      --muted: #a0a5b2;
+      --subtle: #737987;
+      --accent: #7aa7ff;
+      --accent-soft: #7aa7ff12;
+      --green: #73cfa7;
+      --green-soft: #73cfa712;
+      --red: #ef929c;
+      --red-soft: #ef929c12;
+      --amber: #d9b77d;
+      --amber-soft: #d9b77d12;
+      --dot: #73798725;
+      --shadow: 0 6px 24px #00000024;
+      --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    }
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg: #f4f5f7;
+      --sidebar: #eceef2;
+      --surface: #ffffff;
+      --surface-raised: #f8f9fb;
+      --canvas: #f7f8fa;
+      --hover: #e9ecf1;
+      --border: #dce0e7;
+      --border-soft: #e7eaf0;
+      --text: #252a35;
+      --muted: #667085;
+      --subtle: #7b8495;
+      --accent: #376ed0;
+      --accent-soft: #376ed00c;
+      --green: #23785c;
+      --green-soft: #23785c0d;
+      --red: #bc4457;
+      --red-soft: #bc44570d;
+      --amber: #926a29;
+      --amber-soft: #926a290d;
+      --dot: #74809526;
+      --shadow: 0 5px 20px #24314b08;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; }
+    button, input { font: inherit; }
+    button { color: inherit; cursor: pointer; }
+    button:disabled { cursor: default; opacity: .45; }
+    button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+    button { -webkit-tap-highlight-color: transparent; }
+    svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .icon-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+    .app { display: grid; grid-template-columns: 190px minmax(0, 1fr); height: 100dvh; min-height: 650px; }
+    .sidebar { display: flex; flex-direction: column; gap: 26px; padding: 25px 14px 16px; border-right: 1px solid var(--border); background: var(--sidebar); }
+    .brand { display: flex; align-items: center; gap: 8px; padding: 0 11px; font-size: 21px; font-weight: 650; letter-spacing: -.7px; }
+    .brand-mark { width: 24px; height: 24px; color: var(--accent); }
+    .beta { border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; color: var(--muted); font-size: 9px; line-height: 16px; letter-spacing: .4px; font-weight: 500; }
+    .side-nav, .side-project { display: grid; gap: 4px; }
+    .nav-item { display: flex; gap: 11px; align-items: center; padding: 9px 12px; border-radius: 7px; color: var(--muted); }
+    .nav-item svg { width: 17px; height: 17px; }
+    .side-label { display: flex; align-items: center; justify-content: space-between; padding: 0 12px 9px; color: var(--subtle); font-size: 11px; }
+    .project-title { display: flex; align-items: center; gap: 8px; padding: 6px 10px; color: var(--muted); font-size: 12px; }
+    .project-title svg { width: 15px; height: 15px; }
+    .session { margin-left: 10px; padding: 8px 11px 8px 18px; border-left: 1px solid var(--border); color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .session.current { border-left: 2px solid var(--accent); border-radius: 0 5px 5px 0; background: var(--accent-soft); color: var(--accent); }
+    .sidebar-bottom { margin-top: auto; }
+    .workspace { min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+    .topbar { height: 53px; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 0 28px; border-bottom: 1px solid var(--border-soft); }
+    .breadcrumbs { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; min-width: 0; }
+    .breadcrumbs span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .breadcrumbs .slash { color: var(--subtle); }
+    .topbar-tools { display: flex; align-items: center; gap: 13px; flex: none; }
+    .prototype-badge { color: var(--subtle); font-size: 11px; }
+    .icon-button { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); }
+    .icon-button:hover { background: var(--hover); color: var(--text); }
+    .icon-button svg { width: 16px; height: 16px; }
+    .content { min-height: 0; flex: 1; display: flex; flex-direction: column; padding: 27px 28px 14px; }
+    .page-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 23px; }
+    .eyebrow { display: flex; gap: 7px; align-items: center; margin-bottom: 4px; color: var(--subtle); font-size: 10px; letter-spacing: 1.7px; }
+    .eyebrow svg { width: 13px; height: 13px; }
+    h1 { margin: 0; font-size: 27px; letter-spacing: -.9px; font-weight: 600; line-height: 1.5; }
+    .page-description { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+    .session-context { display: flex; align-items: center; gap: 9px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); font-size: 11px; color: var(--muted); }
+    .session-context svg { color: var(--green); width: 15px; height: 15px; }
+    .session-context small { display: block; color: var(--subtle); font-size: 10px; }
+    .panels { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 17px; }
+    .graph-panel, .detail-panel { min-width: 0; min-height: 0; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); overflow: hidden; }
+    .graph-panel { display: flex; flex-direction: column; }
+    .panel-heading { display: flex; justify-content: space-between; align-items: center; min-height: 52px; padding: 12px 18px; border-bottom: 1px solid var(--border-soft); gap: 10px; }
+    .panel-title { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 550; }
+    .panel-title svg { width: 15px; height: 15px; color: var(--muted); }
+    .panel-heading small { color: var(--subtle); font-size: 10px; white-space: nowrap; }
+    .graph-viewport { position: relative; flex: 1; min-height: 380px; overflow: hidden; isolation: isolate; background: radial-gradient(circle, var(--dot) .8px, transparent 1px) 0 0 / 20px 20px, var(--canvas); cursor: grab; touch-action: none; }
+    .graph-viewport.dragging { cursor: grabbing; }
+    .graph-plane { position: absolute; width: 820px; height: 610px; transform-origin: 0 0; will-change: transform; }
+    .graph-connections { position: absolute; inset: 0; width: 820px; height: 610px; pointer-events: none; overflow: visible; }
+    .graph-edge { fill: none; stroke: var(--border); stroke-width: 1.7; transition: stroke .2s; }
+    .graph-edge.is-path { stroke: var(--accent); stroke-width: 2; opacity: .75; }
+    .graph-edge[data-state="running"] { stroke-dasharray: 5 5; animation: edge-flow 1.3s linear infinite; }
+    .graph-edge[data-state="queued"], .graph-edge[data-state="stopped"] { stroke-dasharray: 4 6; }
+    .connection-port { fill: var(--surface-raised); stroke: var(--border); stroke-width: 1.5; }
+    .connection-port.is-path { stroke: var(--accent); }
+    .agent-node { position: absolute; width: 204px; height: 133px; padding: 14px 14px 11px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); text-align: left; overflow: hidden; transition: border-color .18s, box-shadow .18s; }
+    .agent-node:hover { border-color: var(--subtle); }
+    .agent-node[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow); }
+    .agent-node::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--state-color); opacity: .7; }
+    .agent-node[data-state="running"] { --state-color: var(--accent); }
+    .agent-node[data-state="completed"] { --state-color: var(--green); }
+    .agent-node[data-state="error"] { --state-color: var(--red); }
+    .agent-node[data-state="stopped"] { --state-color: var(--amber); }
+    .agent-node[data-state="queued"] { --state-color: var(--subtle); }
+    .node-top { display: flex; align-items: center; gap: 7px; }
+    .node-icon { display: flex; align-items: center; justify-content: center; height: 24px; width: 24px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-raised); color: var(--state-color); }
+    .node-icon svg { width: 14px; height: 14px; }
+    .node-role { font: 550 12px/1.4 var(--mono); }
+    .node-status { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 9px; color: var(--state-color); white-space: nowrap; }
+    .node-status svg { width: 11px; height: 11px; }
+    .spinner { animation: rotate 1.6s linear infinite; }
+    .node-task { margin: 10px 0 8px; height: 36px; color: var(--text); font-size: 12px; line-height: 1.5; }
+    .node-bottom { display: flex; gap: 6px; align-items: center; color: var(--subtle); font-size: 10px; }
+    .node-bottom .node-time { margin-left: auto; color: var(--muted); }
+    .activity-bar { position: absolute; bottom: 0; left: 0; height: 2px; width: 38%; background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: activity 2.6s ease-in-out infinite; }
+    .graph-toolbar { position: absolute; bottom: 17px; right: 17px; z-index: 3; display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); cursor: default; }
+    .zoom-label { width: 40px; text-align: center; color: var(--muted); font: 10px var(--mono); }
+    .toolbar-divider { height: 16px; width: 1px; background: var(--border); margin: 0 4px; }
+    .canvas-note { position: absolute; top: 17px; left: 18px; display: flex; gap: 6px; align-items: center; color: var(--subtle); font-size: 10px; pointer-events: none; }
+    .canvas-note svg { width: 12px; height: 12px; }
+    .graph-footer { padding: 12px 17px; border-top: 1px solid var(--border-soft); color: var(--subtle); font-size: 10px; display: flex; gap: 7px; align-items: center; }
+    .graph-footer svg { width: 13px; height: 13px; }
+    .detail-panel { display: flex; flex-direction: column; }
+    .detail-panel > .panel-heading { flex: none; }
+    .stream-label { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; color: var(--subtle); }
+    .stream-label::before { content: ""; width: 5px; height: 5px; background: var(--green); border-radius: 50%; }
+    #agent-detail { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+    .detail-summary { padding: 17px 19px 16px; border-bottom: 1px solid var(--border-soft); flex: none; }
+    .agent-trail { display: flex; align-items: center; gap: 5px; margin-bottom: 13px; color: var(--subtle); font-size: 10px; }
+    .agent-trail svg { width: 10px; height: 10px; }
+    .trail-button { border: 0; padding: 0; background: none; color: var(--muted); font-size: 10px; }
+    .trail-button:hover { color: var(--accent); }
+    .detail-role-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .detail-role { display: flex; align-items: center; gap: 8px; font: 550 14px var(--mono); }
+    .detail-role > svg { color: var(--accent); width: 17px; height: 17px; }
+    .state-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; padding: 2px 7px; border: 1px solid var(--border); border-radius: 5px; white-space: nowrap; }
+    .state-pill svg { width: 11px; height: 11px; }
+    .state-pill[data-state="running"] { color: var(--accent); background: var(--accent-soft); }
+    .state-pill[data-state="completed"] { color: var(--green); background: var(--green-soft); }
+    .state-pill[data-state="error"] { color: var(--red); background: var(--red-soft); }
+    .state-pill[data-state="stopped"] { color: var(--amber); background: var(--amber-soft); }
+    .state-pill[data-state="queued"] { color: var(--muted); }
+    .detail-task { margin: 11px 0 12px; font-size: 14px; font-weight: 500; letter-spacing: -.1px; }
+    .detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--muted); font-size: 10px; }
+    .detail-meta span { display: inline-flex; align-items: center; gap: 4px; }
+    .detail-meta svg { width: 12px; height: 12px; color: var(--subtle); }
+    .agent-id { margin-top: 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--subtle); font: 9px/1.5 var(--mono); }
+    .text-button { border: 0; background: transparent; padding: 3px 0; font-size: 10px; color: var(--muted); }
+    .text-button:hover { color: var(--text); }
+    .text-button.danger { color: var(--red); }
+    .stop-confirm { display: flex; gap: 9px; align-items: center; padding-top: 9px; font: 10px/1.5 -apple-system, "Segoe UI", sans-serif; }
+    .stop-confirm span { flex: 1; color: var(--muted); }
+    .stream { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--border) transparent; padding: 17px 19px 22px; }
+    .stream-date { color: var(--subtle); font-size: 9px; margin: 0 0 19px 31px; letter-spacing: .4px; }
+    .stream-event { position: relative; padding: 0 0 22px 31px; }
+    .stream-event::before { content: ""; position: absolute; left: 9px; top: 22px; bottom: 0; width: 1px; background: var(--border-soft); }
+    .stream-event:last-child { padding-bottom: 1px; }
+    .stream-event:last-child::before { display: none; }
+    .event-icon { position: absolute; top: 1px; left: 0; display: flex; justify-content: center; align-items: center; width: 20px; height: 20px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); background: var(--surface-raised); }
+    .event-icon svg { width: 12px; height: 12px; }
+    .stream-event[data-kind="assistant"] > .event-icon { color: var(--accent); }
+    .stream-event[data-kind="result"] > .event-icon { color: var(--green); }
+    .stream-event[data-kind="error"] > .event-icon { color: var(--red); }
+    .stream-event[data-kind="stopped"] > .event-icon { color: var(--amber); }
+    .event-heading { display: flex; align-items: center; gap: 6px; min-height: 21px; font-size: 12px; }
+    .event-heading strong { font-weight: 550; }
+    .event-heading time { margin-left: auto; color: var(--subtle); font: 9px var(--mono); }
+    .event-body { margin-top: 6px; color: var(--muted); font-size: 12px; line-height: 1.85; overflow-wrap: anywhere; }
+    .event-body p { margin: 0 0 7px; }
+    .event-body p:last-child { margin-bottom: 0; }
+    .event-body strong { color: var(--text); font-weight: 500; }
+    code { color: var(--muted); background: var(--surface-raised); border: 1px solid var(--border-soft); border-radius: 4px; padding: 1px 4px; font: 10px/1.6 var(--mono); overflow-wrap: anywhere; }
+    .prompt-card { background: var(--surface-raised); border: 1px solid var(--border-soft); border-radius: 6px; padding: 9px 11px; }
+    .thinking-text { color: var(--subtle); font-style: normal; }
+    .tool-block { margin-top: 7px; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+    .tool-block summary { display: flex; align-items: center; gap: 7px; padding: 8px 10px; cursor: pointer; list-style: none; background: var(--surface-raised); font-size: 10px; }
+    .tool-block summary::-webkit-details-marker { display: none; }
+    .tool-block summary > svg:first-child { width: 11px; height: 11px; color: var(--subtle); transition: transform .15s; }
+    .tool-block[open] summary > svg:first-child { transform: rotate(90deg); }
+    .tool-name { font: 10px var(--mono); color: var(--text); }
+    .tool-desc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+    .tool-duration { margin-left: auto; color: var(--subtle); font: 9px var(--mono); flex: none; }
+    .tool-status { width: 12px; height: 12px; color: var(--green); }
+    .tool-status.failed { color: var(--red); }
+    .tool-block pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; border-top: 1px solid var(--border-soft); padding: 10px 11px; color: var(--muted); font: 10px/1.9 var(--mono); }
+    .file-list { display: grid; gap: 4px; margin-top: 8px; }
+    .file-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; font: 9px var(--mono); padding: 5px 8px; border: 1px solid var(--border-soft); border-radius: 5px; }
+    .file-item span:first-child { overflow-wrap: anywhere; }
+    .file-diff { color: var(--green); flex: none; }
+    .inline-link { color: var(--accent); background: var(--accent-soft); border: 1px solid var(--border); border-radius: 5px; padding: 5px 8px; margin-top: 7px; display: inline-flex; align-items: center; gap: 6px; font-size: 10px; }
+    .inline-link svg { width: 12px; height: 12px; }
+    .live-text { color: var(--accent); display: inline-flex; align-items: center; gap: 7px; font-size: 10px; }
+    .live-text::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); animation: pulse 1.7s ease-in-out infinite; }
+    .stream-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--border-soft); font-size: 9px; color: var(--subtle); flex: none; }
+    .follow-button { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 10px; border: 1px solid var(--border); border-radius: 5px; background: transparent; padding: 4px 7px; white-space: nowrap; }
+    .follow-button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); border-color: var(--border); }
+    .follow-button svg { width: 11px; height: 11px; }
+    .prototype-footer { display: flex; justify-content: space-between; align-items: center; flex: none; gap: 12px; padding: 10px 2px 0; color: var(--subtle); font-size: 10px; }
+    .prototype-footer .text-button { font-size: 10px; color: var(--accent); }
+    .toast { position: fixed; left: 50%; bottom: 25px; z-index: 10; background: var(--surface-raised); color: var(--text); border: 1px solid var(--border); padding: 9px 15px; border-radius: 7px; box-shadow: var(--shadow); font-size: 12px; transform: translateX(-50%); }
+    .toast[hidden] { display: none; }
+    @keyframes edge-flow { to { stroke-dashoffset: -20; } }
+    @keyframes rotate { to { transform: rotate(360deg); } }
+    @keyframes activity { 0% { transform: translateX(-100%); } 100% { transform: translateX(365%); } }
+    @keyframes pulse { 50% { opacity: .3; } }
+    @media (min-width: 1750px) { .panels { grid-template-columns: minmax(0, 1fr) 470px; } .content { padding-left: 36px; padding-right: 36px; } .detail-summary { padding: 20px 23px; } .stream { padding: 21px 23px 26px; } .event-body { font-size: 12px; } }
+    @media (max-width: 1250px) { .app { grid-template-columns: 164px minmax(0, 1fr); } .content { padding: 22px 20px 12px; } .topbar { padding: 0 20px; } .panels { grid-template-columns: minmax(0, 1fr) 365px; gap: 12px; } .session-context { display: none; } .node-task { font-size: 12px; } }
+    @media (max-width: 1050px) { .app { grid-template-columns: 62px minmax(0, 1fr); } .sidebar { padding: 24px 10px 15px; align-items: center; } .brand { padding: 0; } .brand-text, .beta, .nav-item span, .side-project, .side-label { display: none; } .sidebar .nav-item { padding: 11px; } .panels { grid-template-columns: minmax(0, 1fr) 350px; } .panel-heading { padding-left: 14px; padding-right: 14px; } .panel-heading small { display: none; } }
+    @media (max-width: 900px) { .app { height: auto; min-height: 100dvh; } .sidebar { position: sticky; top: 0; height: 100dvh; } .workspace { overflow: visible; } .content { overflow: visible; } .panels { grid-template-columns: minmax(0, 1fr); flex: none; } .graph-panel { height: 530px; } .detail-panel { height: 720px; } .page-heading { margin-bottom: 18px; } .prototype-footer { padding-top: 14px; } }
+    @media (max-width: 550px) { .app { grid-template-columns: minmax(0, 1fr); } .sidebar { display: none; } .topbar { height: 47px; padding: 0 16px; } .breadcrumbs { font-size: 11px; gap: 7px; } .breadcrumbs span:first-child, .breadcrumbs .slash { display: none; } .prototype-badge { font-size: 9px; } .topbar-tools { gap: 5px; } .content { padding: 21px 14px 15px; } h1 { font-size: 25px; } .page-description { max-width: 280px; font-size: 11px; } .eyebrow { font-size: 9px; } .graph-panel { height: 415px; } .graph-viewport { min-height: 0; } .canvas-note { font-size: 9px; left: 13px; top: 13px; } .graph-toolbar { right: 11px; bottom: 11px; } .graph-footer { padding: 10px 12px; font-size: 9px; } .detail-panel { height: 710px; } .detail-summary { padding: 16px; } .stream { padding: 16px; } .prototype-footer { align-items: flex-start; font-size: 9px; } .prototype-footer > span { max-width: 210px; } .prototype-footer .text-button { white-space: nowrap; font-size: 9px; } }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+  </style>
+</head>
+<body>
+  <svg class="icon-defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <symbol id="i-pi" viewBox="0 0 24 24"><path d="M4 7h16M8 7v12M17 7v10c0 2 1 2 3 2"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+      <symbol id="i-plug" viewBox="0 0 24 24"><path d="m8 3 3 3m5-3-3 3M7 6h10v4a5 5 0 0 1-5 5v6m-5-8 2 2"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v11H3Z"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="m9 3-1 3-3 1-2 3 2 2v3l3 1 1 3h4l1-3 3-1v-3l2-2-2-3-3-1-1-3Z"/><circle cx="10.5" cy="10.5" r="2.5"/></symbol>
+      <symbol id="i-graph" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="5" rx="1"/><rect x="2" y="17" width="6" height="5" rx="1"/><rect x="16" y="17" width="6" height="5" rx="1"/><path d="M12 7v5M5 17v-5h14v5"/></symbol>
+      <symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M1 12v4m22-4v4M8 12v2m8-2v2m-8 3h8"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+      <symbol id="i-loading" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-8-8"/></symbol>
+      <symbol id="i-error" viewBox="0 0 24 24"><path d="m12 3 10 18H2Z"/><path d="M12 9v5m0 3v.1"/></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+      <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-14-2 16"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H5v20h14V7Z"/><path d="M14 2v6h5M8 12h8m-8 4h6"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+      <symbol id="i-fit" viewBox="0 0 24 24"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6"/><rect x="8" y="8" width="8" height="8" rx="1"/></symbol>
+      <symbol id="i-cursor" viewBox="0 0 24 24"><path d="m4 3 6 17 3-7 7-3Z"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+      <symbol id="i-message" viewBox="0 0 24 24"><path d="M21 4H3v14h5v4l5-4h8Z"/><path d="M7 8h10M7 12h7"/></symbol>
+      <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4"/></symbol>
+      <symbol id="i-tokens" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7Z"/><path d="m3 7 9 5 9-5m-9 5v10"/></symbol>
+      <symbol id="i-think" viewBox="0 0 24 24"><path d="M9 18v3h6v-3m-6-3c-6-4-4-12 3-12s9 8 3 12l-1 3h-4Z"/></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v15m-6-6 6 6 6-6"/></symbol>
+      <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10M18 7v1a5 5 0 0 1-5 5H6"/></symbol>
+    </defs>
+  </svg>
+  <div class="app">
+    <aside class="sidebar" aria-label="PiDesk 导航示意">
+      <div class="brand"><svg class="brand-mark"><use href="#i-pi"/></svg><span class="brand-text">PiDesk</span><span class="beta">BETA</span></div>
+      <div class="side-nav">
+        <div class="nav-item"><svg><use href="#i-plus"/></svg><span>新建任务</span></div>
+        <div class="nav-item"><svg><use href="#i-grid"/></svg><span>扩展</span></div>
+        <div class="nav-item"><svg><use href="#i-plug"/></svg><span>MCP 服务器</span></div>
+        <div class="nav-item"><svg><use href="#i-clock"/></svg><span>定时任务</span></div>
+      </div>
+      <div class="side-project">
+        <div class="side-label"><span>项目</span><svg style="width:13px;height:13px"><use href="#i-plus"/></svg></div>
+        <div class="project-title"><svg><use href="#i-folder"/></svg>MyPiExtension</div>
+        <div class="session current">Subagent 界面优化</div>
+        <div class="session">项目结构梳理</div>
+      </div>
+      <div class="sidebar-bottom"><div class="nav-item"><svg><use href="#i-settings"/></svg><span>设置</span></div></div>
+    </aside>
+    <main class="workspace">
+      <header class="topbar">
+        <div class="breadcrumbs"><svg style="width:14px;height:14px"><use href="#i-folder"/></svg><span>MyPiExtension</span><span class="slash">/</span><span>Subagent 界面优化</span></div>
+        <div class="topbar-tools"><span class="prototype-badge">交互原型 · 演示数据</span><button class="icon-button" data-action="theme" aria-label="切换为浅色主题" title="切换主题"><svg id="theme-icon"><use href="#i-sun"/></svg></button></div>
+      </header>
+      <div class="content">
+        <div class="page-heading">
+          <div><div class="eyebrow"><svg><use href="#i-graph"/></svg>AGENT WORKSPACE</div><h1>Subagents</h1><p class="page-description">沿着协作关系，查看每个 Agent 的执行过程。</p></div>
+          <div class="session-context"><svg><use href="#i-lock"/></svg><div><small>当前主会话</small>Subagent 界面优化</div></div>
+        </div>
+        <div class="panels">
+          <section class="graph-panel" aria-labelledby="graph-title">
+            <header class="panel-heading"><div class="panel-title" id="graph-title"><svg><use href="#i-graph"/></svg>协作关系</div><small>当前会话的 Agent 派生关系</small></header>
+            <div class="graph-viewport" id="graph-viewport" aria-label="Agent 关系画布，可拖动和缩放">
+              <div class="canvas-note"><svg><use href="#i-cursor"/></svg>点击节点，查看任务信息流</div>
+              <div class="graph-plane" id="graph-plane"><svg class="graph-connections" id="graph-connections" aria-hidden="true"></svg><div id="graph-nodes" role="group" aria-label="Agent 节点"></div></div>
+              <div class="graph-toolbar" aria-label="画布控制">
+                <button class="icon-button" data-action="zoom-out" title="缩小" aria-label="缩小画布"><svg><use href="#i-minus"/></svg></button>
+                <output class="zoom-label" id="zoom-label" aria-label="画布缩放">100%</output>
+                <button class="icon-button" data-action="zoom-in" title="放大" aria-label="放大画布"><svg><use href="#i-plus"/></svg></button>
+                <span class="toolbar-divider"></span>
+                <button class="icon-button" data-action="fit" title="适应画布" aria-label="适应画布"><svg><use href="#i-fit"/></svg></button>
+              </div>
+            </div>
+            <footer class="graph-footer"><svg><use href="#i-branch"/></svg><span>曲线连接父子 Agent · 拖动平移 · 滚轮缩放</span></footer>
+          </section>
+          <section class="detail-panel" aria-labelledby="detail-title">
+            <header class="panel-heading"><div class="panel-title" id="detail-title"><svg><use href="#i-message"/></svg>任务详情</div><span class="stream-label">会话信息流</span></header>
+            <div id="agent-detail" data-agent-id=""></div>
+            <footer class="stream-footer"><span>会话内容保留在当前 Agent 中</span><button class="follow-button" id="follow-button" data-action="follow" aria-pressed="true"><svg><use href="#i-down"/></svg><span>跟随最新</span></button></footer>
+          </section>
+        </div>
+        <footer class="prototype-footer"><span>设计预览 · 子 Agent 的会话统一在此查看</span><button class="text-button" data-action="append-demo">追加演示消息</button></footer>
+      </div>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <script>
+    (() => {
+      "use strict";
+
+      // Standalone design prototype. All messages and metrics are fixture data.
+      // No PiDesk host APIs, real agent actions, or external resources are used.
+      const states = {
+        running: { label: "运行中", icon: "loading" },
+        completed: { label: "已完成", icon: "check" },
+        queued: { label: "排队中", icon: "clock" },
+        error: { label: "执行失败", icon: "error" },
+        stopped: { label: "已停止", icon: "stop" },
+      };
+      const agents = [
+        {
+          id: "main", parent: null, role: "Main Agent", icon: "pi", state: "running", x: 308, y: 45,
+          task: "优化 Subagent 协作界面", summary: "拆解任务、分配工作，并汇总子 Agent 的执行结果。", model: "主会话模型", time: "3 分 12 秒", tokens: "18.6k", tools: "任务编排", handle: "main-session",
+          events: [
+            { kind: "prompt", title: "用户任务", time: "14:32:00", body: "用图和节点展示主 Agent 与派生的子 Agent，用曲线连接；点击节点，在任务详情中显示对应的会话信息流。" },
+            { kind: "thinking", title: "拆解任务", time: "14:32:05", body: "先梳理现有界面和会话数据，再实现关系图与信息流。视觉验证交给独立 Agent，避免遗漏不同状态。" },
+            { kind: "spawn", title: "派发界面梳理任务", time: "14:32:08", agent: "explore", body: "定位 PiDesk 面板、现有交互和父子 Agent 关系。" },
+            { kind: "spawn", title: "派发界面实现任务", time: "14:32:12", agent: "builder", body: "设计关系图，串联节点选择与任务信息流。" },
+            { kind: "spawn", title: "安排视觉复核", time: "14:32:15", agent: "review", body: "实现完成后检查状态辨识、节点布局与信息流可读性。" },
+            { kind: "assistant", title: "等待实现结果", time: "14:34:28", body: "界面梳理已完成。正在等待实现 Agent 汇总结果。", live: true },
+          ],
+        },
+        {
+          id: "explore", parent: "main", role: "Explore", icon: "file", state: "completed", x: 24, y: 248,
+          task: "梳理现有面板与会话结构", summary: "定位现有面板、数据来源和会话结构，整理可复用的父子关系。", model: "探索模型", time: "42 秒", tokens: "8.2k", tools: "6 次工具调用", handle: "explore-ui",
+          events: [
+            { kind: "prompt", title: "任务输入", time: "14:32:08", body: "阅读现有 Subagents 面板实现，梳理任务列表、详情展示和子会话的位置。只读探索。" },
+            { kind: "thinking", title: "思考过程", time: "14:32:10", body: "从桌面面板入口追踪投影数据，再检查 Agent 树和会话查看器。" },
+            { kind: "tool", title: "读取面板实现", time: "14:32:13", tool: "read", desc: "desktop-panel-view.ts", duration: "12 ms", output: "renderDesktopPanel\n  当前主会话 → 汇总 → 搜索 → 状态筛选\n  任务列表 → 任务详情 → 刷新 / 停止" },
+            { kind: "tool", title: "检查派生关系", time: "14:32:26", tool: "read", desc: "agent-tree.ts", duration: "8 ms", output: "parentAgentId 标识父 Agent\n根任务没有 parentAgentId\n可递归生成多层派生关系" },
+            { kind: "result", title: "任务完成", time: "14:32:50", body: "已定位面板入口和 Agent 树。<br><br>建议保留 <code>parentAgentId</code> 作为关系来源；以节点状态取代汇总计数，并将完整会话信息流放入节点详情。", rich: true },
+          ],
+        },
+        {
+          id: "builder", parent: "main", role: "UI Builder", icon: "code", state: "running", x: 308, y: 248,
+          task: "实现关系图与信息流", summary: "把 Agent 派生关系转化为可交互的图，并展示每个任务的完整执行过程。", model: "实现模型", time: "2 分 16 秒", tokens: "12.4k", tools: "9 次工具调用", handle: "build-agent-ui",
+          events: [
+            { kind: "prompt", title: "任务输入", time: "14:32:12", body: "主 Agent 与子 Agent 用曲线连接，状态体现在节点上。移除任务搜索和汇总计数。点击子 Agent，展示它的会话信息流。" },
+            { kind: "thinking", title: "思考过程", time: "14:32:18", body: "采用关系图与详情分栏。关系图负责展示派生与状态，详情按时间展开当前节点的输入、思考、工具调用和输出。" },
+            { kind: "tool", title: "读取现有视图", time: "14:32:25", tool: "read", desc: "src/ui/desktop-panel-view.ts", duration: "16 ms", output: "export function renderDesktopPanel(...)\n\n发现任务列表和结果预览；完整信息流需要后续接入会话事件。" },
+            { kind: "assistant", title: "开始实现", time: "14:32:43", body: "正在连接节点选择与详情面板。工具调用默认折叠，阅读消息时不会被长日志打断。", files: [["agent-graph.html", "+168"], ["conversation-stream.html", "+94"]] },
+            { kind: "spawn", title: "派生验证任务", time: "14:33:06", agent: "verify", body: "检查节点选择与信息流联动，验证窄窗口布局。" },
+            { kind: "tool", title: "检查静态结构", time: "14:33:19", tool: "bash", desc: "验证交互与页面结构", duration: "1.2 s", output: "节点选择绑定：通过\n父子曲线连接：通过\n任务搜索与汇总：已移除\n详情信息流容器：通过" },
+            { kind: "assistant", title: "调整节点与信息流", time: "14:34:28", body: "正在收尾画布布局，并检查切换任务后各自的阅读位置。", live: true },
+          ],
+        },
+        {
+          id: "review", parent: "main", role: "Review", icon: "check", state: "queued", x: 592, y: 248,
+          task: "复核交互与视觉一致性", summary: "待实现结果就绪后，检查协作图、状态呈现和详情信息流。", model: "复核模型", time: "等待启动", tokens: "—", tools: "等待调度", handle: "review-interaction",
+          events: [
+            { kind: "prompt", title: "任务输入", time: "14:32:15", body: "复核关系图和信息流，重点检查选中态、异常态以及不同屏幕宽度的可读性。" },
+            { kind: "queued", title: "已加入执行队列", time: "14:32:15", body: "任务上下文已准备，等待调度后开始执行。尚未产生模型或工具输出。" },
+          ],
+        },
+        {
+          id: "verify", parent: "builder", role: "Verify", icon: "terminal", state: "error", x: 166, y: 452,
+          task: "验证节点选择与响应式", summary: "执行浏览器交互检查，验证节点选择、详情联动和窄窗口布局。", model: "验证模型", time: "18 秒", tokens: "2.1k", tools: "2 次工具调用", handle: "verify-layout",
+          events: [
+            { kind: "prompt", title: "任务输入", time: "14:33:06", body: "检查所有节点能否被选中，详情是否对应当前 Agent，并验证窄窗口下的阅读体验。" },
+            { kind: "tool", title: "准备浏览器环境", time: "14:33:10", tool: "bash", desc: "启动浏览器验证", duration: "2.3 s", failed: true, output: "Browser launch failed\nExecutable was not found in the configured path.\nNo interaction checks were executed." },
+            { kind: "error", title: "执行失败", time: "14:33:24", body: "未找到指定的浏览器可执行文件，检查尚未开始。错误信息和已有记录已保留，可由父 Agent 修正环境后重新安排验证。" },
+          ],
+        },
+        {
+          id: "a11y", parent: "builder", role: "A11y Check", icon: "grid", state: "stopped", x: 450, y: 452,
+          task: "检查键盘与焦点顺序", summary: "检查节点和详情的键盘操作、焦点提示与非颜色状态标识。", model: "验证模型", time: "12 秒", tokens: "1.3k", tools: "1 次工具调用", handle: "check-keyboard",
+          events: [
+            { kind: "prompt", title: "任务输入", time: "14:33:09", body: "检查键盘访问与焦点提示，确保状态不仅通过颜色表达。" },
+            { kind: "tool", title: "读取节点结构", time: "14:33:12", tool: "read", desc: "节点与工具调用组件", duration: "9 ms", output: "节点：原生 button\n选中态：aria-pressed\n状态：图标 + 文案 + 颜色\n工具日志：原生 details / summary" },
+            { kind: "stopped", title: "任务已停止", time: "14:33:21", body: "父 Agent 已停止本次任务。已有读取记录保留，尚未生成完整检查结果。" },
+          ],
+        },
+      ];
+
+      const byId = new Map(agents.map((agent) => [agent.id, agent]));
+      const viewport = document.getElementById("graph-viewport");
+      const plane = document.getElementById("graph-plane");
+      const detail = document.getElementById("agent-detail");
+      const followButton = document.getElementById("follow-button");
+      const views = new Map(agents.map((agent) => [agent.id, { scroll: 0, follow: true, open: new Set() }]));
+      const camera = { x: 0, y: 0, scale: 1 };
+      let selectedId = "builder";
+      let drag = null;
+      let fitted = true;
+      let toastTimer;
+      let demoCount = 0;
+
+      function escapeHtml(value) {
+        return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+      }
+
+      function icon(name, className = "") {
+        return `<svg aria-hidden="true" class="${className}"><use href="#i-${name}"/></svg>`;
+      }
+
+      function statusIcon(state) {
+        return icon(states[state].icon, state === "running" ? "spinner" : "");
+      }
+
+      function ancestors(agent) {
+        const trail = [agent];
+        while (trail[0].parent) trail.unshift(byId.get(trail[0].parent));
+        return trail;
+      }
+
+      function renderGraph() {
+        document.getElementById("graph-nodes").innerHTML = agents.map((agent) => `
+          <button class="agent-node" data-agent-id="${agent.id}" data-state="${agent.state}" style="left:${agent.x}px;top:${agent.y}px" aria-pressed="${agent.id === selectedId}" aria-controls="agent-detail" aria-label="${escapeHtml(`${agent.role}，${agent.task}，${states[agent.state].label}`)}">
+            <div class="node-top"><span class="node-icon">${icon(agent.icon)}</span><span class="node-role">${agent.role}</span><span class="node-status">${statusIcon(agent.state)}${states[agent.state].label}</span></div>
+            <div class="node-task">${agent.task}</div>
+            <div class="node-bottom"><span>${agent.tools}</span><span class="node-time">${agent.time}</span></div>
+            ${agent.state === "running" ? '<span class="activity-bar" aria-hidden="true"></span>' : ""}
+          </button>`).join("");
+        renderEdges();
+      }
+
+      function renderEdges() {
+        const pathIds = new Set(ancestors(byId.get(selectedId)).map((agent) => agent.id));
+        document.getElementById("graph-connections").innerHTML = agents.filter((agent) => agent.parent).map((agent) => {
+          const parent = byId.get(agent.parent);
+          const x1 = parent.x + 102;
+          const y1 = parent.y + 133;
+          const x2 = agent.x + 102;
+          const y2 = agent.y;
+          const mid = (y1 + y2) / 2;
+          const pathClass = pathIds.has(agent.id) ? " is-path" : "";
+          return `<path class="graph-edge${pathClass}" data-state="${agent.state}" d="M ${x1} ${y1} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${y2}"/><circle class="connection-port${pathClass}" cx="${x1}" cy="${y1}" r="3"/><circle class="connection-port${pathClass}" cx="${x2}" cy="${y2}" r="3"/>`;
+        }).join("");
+      }
+
+      function renderEvent(event, index) {
+        const kindIcons = { prompt: "message", thinking: "think", tool: "terminal", assistant: "pi", result: "check", error: "error", stopped: "stop", queued: "clock", spawn: "branch" };
+        let body = event.rich ? event.body : escapeHtml(event.body || "");
+        if (event.kind === "prompt") body = `<div class="prompt-card">${body}</div>`;
+        if (event.kind === "thinking") body = `<div class="thinking-text">${body}</div>`;
+        if (event.tool) {
+          body = `<details class="tool-block" data-event-index="${index}" ${views.get(selectedId).open.has(index) ? "open" : ""}><summary>${icon("chevron")}<span class="tool-name">${escapeHtml(event.tool)}</span><span class="tool-desc">${escapeHtml(event.desc)}</span><span class="tool-duration">${escapeHtml(event.duration)}</span>${icon(event.failed ? "error" : "check", event.failed ? "tool-status failed" : "tool-status")}</summary><pre>${escapeHtml(event.output)}</pre></details>`;
+        }
+        if (event.files) body += `<div class="file-list">${event.files.map(([file, diff]) => `<div class="file-item"><span>${escapeHtml(file)}</span><span class="file-diff">${escapeHtml(diff)}</span></div>`).join("")}</div>`;
+        if (event.agent) {
+          const child = byId.get(event.agent);
+          body += `<br><button class="inline-link" data-select-agent="${child.id}">${icon(child.icon)}${escapeHtml(child.role)}${icon("chevron")}</button>`;
+        }
+        if (event.live && byId.get(selectedId).state === "running") body += '<div class="live-text" style="margin-top:9px">正在执行</div>';
+        return `<article class="stream-event" data-kind="${event.kind}"><span class="event-icon">${icon(kindIcons[event.kind] || "message")}</span><div class="event-heading"><strong>${escapeHtml(event.title)}</strong><time>${escapeHtml(event.time)}</time></div><div class="event-body">${body}</div></article>`;
+      }
+
+      function saveView() {
+        const stream = detail.querySelector(".stream");
+        if (!stream) return;
+        const view = views.get(detail.dataset.agentId);
+        view.scroll = stream.scrollTop;
+        view.open = new Set([...stream.querySelectorAll("details[open]")].map((element) => Number(element.dataset.eventIndex)));
+      }
+
+      function renderDetail() {
+        const agent = byId.get(selectedId);
+        const view = views.get(selectedId);
+        detail.dataset.agentId = agent.id;
+        detail.innerHTML = `
+          <div class="detail-summary">
+            <nav class="agent-trail" aria-label="当前 Agent 路径">${ancestors(agent).map((item, index) => `${index ? icon("chevron") : ""}${item.id === agent.id ? `<span>${escapeHtml(item.role)}</span>` : `<button class="trail-button" data-select-agent="${item.id}">${escapeHtml(item.role)}</button>`}`).join("")}</nav>
+            <div class="detail-role-row"><div class="detail-role">${icon(agent.icon)}${escapeHtml(agent.role)}</div><span class="state-pill" data-state="${agent.state}">${statusIcon(agent.state)}${states[agent.state].label}</span></div>
+            <h2 class="detail-task">${escapeHtml(agent.task)}</h2>
+            <div class="detail-meta"><span>${icon("chip")}${escapeHtml(agent.model)}</span><span>${icon("clock")}${escapeHtml(agent.time)}</span><span>${icon("tokens")}${agent.tokens} tokens</span></div>
+            <div class="agent-id"><span>@${escapeHtml(agent.handle)}</span>${agent.state === "running" && agent.parent === "main" ? '<button class="text-button danger" data-action="request-stop">停止任务</button>' : ""}</div>
+            <div id="stop-confirmation" hidden></div>
+          </div>
+          <div class="stream" role="region" tabindex="0" aria-label="${escapeHtml(agent.role)} 会话信息流"><div class="stream-date">今天 · ${escapeHtml(agent.events[0].time.slice(0, 5))} 开始</div>${agent.events.map(renderEvent).join("")}</div>`;
+        const stream = detail.querySelector(".stream");
+        stream.scrollTop = view.scroll;
+        // Restore the same agent's reading position when switching nodes.
+        stream.addEventListener("scroll", () => {
+          view.scroll = stream.scrollTop;
+          if (stream.scrollHeight - stream.clientHeight - stream.scrollTop > 45 && view.follow) {
+            view.follow = false;
+            updateFollow();
+          }
+        }, { passive: true });
+        updateFollow();
+      }
+
+      function updateFollow() {
+        const follow = views.get(selectedId).follow;
+        followButton.setAttribute("aria-pressed", String(follow));
+        followButton.querySelector("span").textContent = follow ? "跟随最新" : "回到最新";
+      }
+
+      function selectAgent(id, focusNode = false) {
+        if (!byId.has(id)) return;
+        saveView();
+        selectedId = id;
+        document.querySelectorAll(".agent-node").forEach((node) => node.setAttribute("aria-pressed", String(node.dataset.agentId === id)));
+        renderEdges();
+        renderDetail();
+        if (focusNode) document.querySelector(`.agent-node[data-agent-id="${id}"]`).focus({ preventScroll: true });
+      }
+
+      function updateCamera() {
+        plane.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})`;
+        document.getElementById("zoom-label").value = `${Math.round(camera.scale * 100)}%`;
+      }
+
+      function fitGraph() {
+        const width = viewport.clientWidth;
+        const height = viewport.clientHeight;
+        camera.scale = Math.min((width - 32) / 820, (height - 100) / 610, 1.15);
+        camera.x = (width - 820 * camera.scale) / 2;
+        camera.y = (height - 610 * camera.scale) / 2 - 4;
+        fitted = true;
+        updateCamera();
+      }
+
+      function zoom(factor, x = viewport.clientWidth / 2, y = viewport.clientHeight / 2) {
+        const next = Math.min(1.8, Math.max(.3, camera.scale * factor));
+        camera.x = x - (x - camera.x) * next / camera.scale;
+        camera.y = y - (y - camera.y) * next / camera.scale;
+        camera.scale = next;
+        fitted = false;
+        updateCamera();
+      }
+
+      function showToast(message) {
+        clearTimeout(toastTimer);
+        const toast = document.getElementById("toast");
+        toast.textContent = message;
+        toast.hidden = false;
+        toastTimer = setTimeout(() => { toast.hidden = true; }, 2400);
+      }
+
+      document.addEventListener("click", (event) => {
+        const node = event.target.closest(".agent-node");
+        if (node) return selectAgent(node.dataset.agentId);
+        const link = event.target.closest("[data-select-agent]");
+        if (link) return selectAgent(link.dataset.selectAgent);
+        const button = event.target.closest("[data-action]");
+        if (!button) return;
+        const action = button.dataset.action;
+        if (action === "zoom-in") zoom(1.15);
+        if (action === "zoom-out") zoom(1 / 1.15);
+        if (action === "fit") fitGraph();
+        if (action === "theme") {
+          const light = document.documentElement.dataset.theme !== "light";
+          document.documentElement.dataset.theme = light ? "light" : "dark";
+          button.setAttribute("aria-label", `切换为${light ? "深" : "浅"}色主题`);
+          document.getElementById("theme-icon").innerHTML = `<use href="#i-${light ? "moon" : "sun"}"/>`;
+        }
+        if (action === "follow") {
+          const view = views.get(selectedId);
+          const stream = detail.querySelector(".stream");
+          if (!view.follow) stream.scrollTop = stream.scrollHeight;
+          view.follow = !view.follow;
+          updateFollow();
+        }
+        if (action === "request-stop") {
+          const confirmation = document.getElementById("stop-confirmation");
+          confirmation.hidden = false;
+          confirmation.className = "stop-confirm";
+          confirmation.innerHTML = '<span>停止此任务？已有记录会保留。</span><button class="text-button" data-action="cancel-stop">取消</button><button class="text-button danger" data-action="confirm-stop">确认停止</button>';
+        }
+        if (action === "cancel-stop") {
+          const confirmation = document.getElementById("stop-confirmation");
+          confirmation.hidden = true;
+          confirmation.className = "";
+        }
+        if (action === "confirm-stop") {
+          const agent = byId.get(selectedId);
+          if (agent.state !== "running" || agent.parent !== "main") return;
+          saveView();
+          agent.state = "stopped";
+          agent.events.push({ kind: "stopped", title: "任务已停止", time: "14:35:12", body: "你已停止此演示任务。之前的消息与工具结果均已保留。" });
+          renderGraph();
+          renderDetail();
+          detail.querySelector(".stream").scrollTop = detail.querySelector(".stream").scrollHeight;
+          showToast("演示任务已停止，刷新页面可恢复初始状态。");
+        }
+        if (action === "append-demo") {
+          const agent = byId.get("builder");
+          if (agent.state !== "running") return showToast("演示任务已停止。刷新页面后可继续体验。");
+          if (selectedId !== "builder") selectAgent("builder");
+          saveView();
+          demoCount += 1;
+          agent.events.push({ kind: "assistant", title: `执行进展 ${demoCount}`, time: `14:35:${String(demoCount % 60).padStart(2, "0")}`, body: "已检查一组节点交互，选中节点与详情信息流保持同步。正在继续检查下一组。", live: true });
+          agent.events.forEach((item, index) => { if (index < agent.events.length - 1) item.live = false; });
+          renderDetail();
+          if (views.get(selectedId).follow) detail.querySelector(".stream").scrollTop = detail.querySelector(".stream").scrollHeight;
+          showToast(views.get(selectedId).follow ? "已追加演示消息并跟随到最新。" : "已追加演示消息，保留当前阅读位置。");
+        }
+      });
+
+      document.getElementById("graph-nodes").addEventListener("keydown", (event) => {
+        const node = event.target.closest(".agent-node");
+        if (!node || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home"].includes(event.key)) return;
+        event.preventDefault();
+        const agent = byId.get(node.dataset.agentId);
+        if (event.key === "Home") return selectAgent("main", true);
+        if (event.key === "ArrowUp" && agent.parent) return selectAgent(agent.parent, true);
+        if (event.key === "ArrowDown") {
+          const child = agents.find((item) => item.parent === agent.id);
+          if (child) selectAgent(child.id, true);
+        }
+        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+          const siblings = agents.filter((item) => item.parent === agent.parent);
+          const step = event.key === "ArrowLeft" ? -1 : 1;
+          const index = siblings.indexOf(agent);
+          const target = siblings[index + step];
+          if (target) selectAgent(target.id, true);
+        }
+      });
+
+      viewport.addEventListener("wheel", (event) => {
+        if (event.target.closest(".graph-toolbar")) return;
+        event.preventDefault();
+        const bounds = viewport.getBoundingClientRect();
+        zoom(Math.exp(-event.deltaY * .0015), event.clientX - bounds.left, event.clientY - bounds.top);
+      }, { passive: false });
+      viewport.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0 || event.target.closest("button")) return;
+        drag = { id: event.pointerId, x: event.clientX - camera.x, y: event.clientY - camera.y };
+        viewport.setPointerCapture(event.pointerId);
+        viewport.classList.add("dragging");
+      });
+      viewport.addEventListener("pointermove", (event) => {
+        if (!drag || drag.id !== event.pointerId) return;
+        camera.x = event.clientX - drag.x;
+        camera.y = event.clientY - drag.y;
+        fitted = false;
+        updateCamera();
+      });
+      function endDrag(event) {
+        if (!drag || drag.id !== event.pointerId) return;
+        drag = null;
+        viewport.classList.remove("dragging");
+      }
+      viewport.addEventListener("pointerup", endDrag);
+      viewport.addEventListener("pointercancel", endDrag);
+      viewport.addEventListener("lostpointercapture", endDrag);
+      new ResizeObserver(() => { if (fitted) fitGraph(); }).observe(viewport);
+
+      renderGraph();
+      renderDetail();
+      fitGraph();
+    })();
+  </script>
+</body>
+</html>

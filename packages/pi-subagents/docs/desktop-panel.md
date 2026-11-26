@@ -1,52 +1,69 @@
-# PiDesk Subagents panel
+# PiDesk Subagents workspace
 
-For PiDesk users running pi-subagents. This guide covers the first desktop panel and its session boundaries; `/agents` remains the terminal management interface.
+For PiDesk users running pi-subagents. This guide covers the desktop relationship graph, conversation stream and session boundaries; `/agents` remains the terminal management interface.
 
-## Open the panel
+## Open the workspace
 
 Reload the extension or restart the pi session after installing this version. In PiDesk, open **Subagents** from the right sidebar's start page or **+** menu. The extension registers it when the main session starts. The manifest contribution uses the stable id `subagents`, `activation: onSessionView`, and the `robot` icon.
 
-The panel uses `@pidesk/view-sdk` and PiDesk's own view renderer. There is no separate frontend bundle or development server. Outside PiDesk, no desktop connection or panel is created.
+The workspace uses `@pidesk/view-sdk` and PiDesk's view renderer. It requires the Host's `view-agent-workspace` capability, checked after the connection handshake. An older Host receives an upgrade message with a refresh action. Outside PiDesk, no desktop connection or panel is created. The local SDK snapshot and its rebuild procedure are documented in the repository's `vendor/README.md`; the consumer package bundles the SDK for standalone distribution.
 
-## First version
+## Graph and conversation
 
-- A list of the current main session's agents, including its live nested and workflow agents.
-- Counts for active, completed, and failed/stopped agents. These always describe this main session, even when search or status filters narrow the list.
-- Search by description, type, name/handle, or id; filter by status. Active agents sort first, followed by newest first.
-- Up to 50 agents per page, with previous/next navigation. Pagination also respects the Host's advertised option limit.
-- Select a task to read its status, elapsed time as of the latest update, tool-call count, own token count, and output/error preview. Token counts exclude descendants and cache reads, so a parent and its child are not counted twice.
-- **刷新** reloads the snapshot. Agent lifecycle changes and output streaming update the panel through the SDK frame scheduler, at most four frames per second.
-- **停止所选任务** asks for confirmation before stopping a running or queued top-level task. Nested/workflow children name their owner and remain controlled by that owner. Stopping may take time if a tool call does not respond immediately to cancellation.
+- The graph includes the main agent and this main session's agents, including live and saved nested and workflow children. Edges use explicit `parentAgentId` values; unavailable ancestors are reported rather than inferred. Workflow ownership is shown separately in task metadata.
+- Nodes show state, elapsed time as of the latest update, tool-call count and own token count. Token counts exclude descendants and cache reads, so parent and child rows do not double-count their spend. The main node shows the current model and running/idle state.
+- Initially, the earliest active child is selected, or the main agent if none is active. Explicit selections remain selected while available, including after completion or a task-page change.
+- Select a node to read its user and assistant messages, thinking, tool input/output, visible notices and errors. Selecting a child subscribes to its live session; completion, selection changes and shutdown detach the listener. Reading a transcript never consumes the main agent's completion notification or executes a tool.
+- Graph pages contain up to 50 tasks, plus the selected task and ancestors that fit. The Host's array, node and serialized-message limits may reduce page size. Task navigation keeps agents reachable when the graph must use smaller pages.
+- Conversation windows contain up to 100 events, subject to the same Host limits. **加载更早记录** replaces the window with earlier events; **返回最新记录** resumes the latest window. The Host owns graph layout, scrolling, tool expansion and follow state.
+- **刷新** invalidates the selected saved transcript cache and requests a fresh snapshot. Lifecycle and stream events refresh through the SDK frame scheduler, at most four frames per second. A refreshed read cannot be overwritten by an older pending read.
+- **停止所选任务** asks for confirmation before stopping a running or queued top-level task. Main, nested and workflow nodes cannot be stopped here. Nested/workflow children name their owner. Stopping may take time if a tool call does not respond immediately to cancellation.
 
-Long descriptions and output are visibly clipped to stay within the View protocol budget. Use `get_subagent_result` for a complete result and `/agents` for the full conversation viewer. Reading an output in the desktop panel does not consume the main agent's completion notification.
+Long strings and tool output are clipped with a notice before sending a frame. If even a minimal workspace cannot fit the Host's limits, the panel shows a compact diagnostic instead. Use the original conversation or `/agents` when a preview is truncated.
+
+## Saved conversations
+
+Live sessions are projected from their current branch, including streaming updates. Once an in-memory child session is unavailable, the panel may read its trusted, saved `sessionFile` asynchronously. This is a read-only parse into an in-memory session tree; it does not reopen an executing agent.
+
+Saved child transcripts require an explicit `pidesk:view-owner` marker with `panelId: subagents` and the current main session's `rootSessionId`. Missing or mismatched ownership is reported without displaying the transcript. Newly created/reopened child sessions receive the marker from the agent manager. Old files without a marker are not silently attributed to the current session.
+
+A file larger than 16 MiB or with an invalid branch structure is rejected. Malformed JSON lines may be skipped with a warning when the remaining branch is valid. The panel caches at most four saved projections, each retaining at most 4 MiB or 4,000 recent events, with individual content/input strings clipped to 128 KiB. Cache truncation is reported; older cached-out content remains available in the original session. Cache entries are scoped by owner and file, and a resumed live session invalidates its saved projection.
+
+Nested agents still do not persist full pi sessions by default. When no complete transcript remains, the workspace displays any retained original task, result and error, with an availability notice. An empty or missing transcript is never presented as a successful complete conversation.
 
 ## Session isolation
 
 Two identities have different purposes:
 
 - The SDK connection's Host-injected `sessionId` routes the panel to a PiDesk session. The extension does not replace it with a pi transcript UUID. A connection with no Host session, or a worker-role connection, cannot publish this panel globally.
-- An agent's `rootSessionId` identifies the pi main session that created it. Every snapshot filters on exact equality with the current main session's `sessionManager.getSessionId()` **before** building lists, details, and counts. Working-directory equality never establishes ownership.
+- An agent's `rootSessionId` identifies the pi main session that created it. Every snapshot filters on exact equality with the current main session's `sessionManager.getSessionId()` before building graph nodes and details. Working-directory equality never establishes ownership.
 
 Agent-tool, cross-extension RPC, direct mention, scheduled and workflow spawns record this ownership; nested spawns inherit their parent's root. RPC callers cannot supply another root id to the trusted spawn path.
 
-Changing the selected main session in PiDesk shows that session's registered panel. Rebinding an extension activation resets search, selection, and pending stop confirmation. Old view events, late opens and pending frame deliveries cannot act on the new binding. Closing/hiding a panel tab follows PiDesk's native launcher behavior and does not itself stop agents. The extension's existing pi session shutdown behavior is unchanged.
+Changing the selected main session in PiDesk shows that session's registered workspace. Rebinding resets selection, paging cursors and pending stop confirmation. Old view events, late opens, pending history reads and frame deliveries cannot act on the new binding. Closing/hiding a panel tab follows PiDesk's launcher behavior and does not itself stop agents. The extension's existing pi session shutdown behavior is unchanged.
 
-On reload/resume, completed top-level records are restored from this session's `subagents:record` entries, with the latest entry per id winning. Live records override saved snapshots. Only entries with explicit matching ownership are included: old entries without `rootSessionId`, and source-session entries copied into a fork, are not attributed to the new session. Nested/workflow history is not newly persisted by this panel.
+Terminal snapshots for actual top-level, nested and workflow-owned agents are saved as `subagents:record` entries in the root main session. This covers fresh spawns, foreground/background resumes and queued paths that reach a terminal state while retaining their record. The existing schema retains ownership, the original task, result, error, own statistics and any existing `sessionFile`.
+
+On reload/resume, `sessionDesktopAgents` reads saved snapshots only from the current branch and requires explicit `rootSessionId` equality with the current main session. The last saved entry per id wins, and matching live records override saved snapshots. Old entries without `rootSessionId`, source-session entries copied into a fork and entries on other branches are excluded.
+
+Saved snapshots populate historical graph nodes without recreating live `AgentRecord` instances or extending workflow scheduling recovery. Workflow journal replay alone creates neither an `AgentRecord` nor a graph node. History never saved by older versions cannot always be backfilled.
 
 ## Lifecycle
 
-The main session's `session_start` acquires a refcounted process View client and registers the panel with `superviseSlot`. The SDK owns reconnection/backoff and frame coalescing. Registration uses `resolveContributionKey("subagents")` when PiDesk injects a Catalog binding.
+The main session's `session_start` acquires a refcounted process View client and registers the workspace with `superviseSlot`. The SDK owns reconnection/backoff and frame coalescing. Registration uses `resolveContributionKey("subagents")` when PiDesk injects a Catalog binding.
 
-`session_shutdown` aborts pending opens, stops frame scheduling and the slot supervisor, removes bus subscriptions, and releases only this extension's client reference. Other extensions sharing the View connection retain their references.
+`session_shutdown` aborts pending opens, disposes the selected conversation, stops frame scheduling and the slot supervisor, removes bus and main-session subscriptions, and releases only this extension's client reference. Other extensions sharing the View connection retain their references.
 
 ## Verification
 
-`test/desktop-panel.test.ts` checks ownership, saved history, fork isolation, counts, filters, pagination and payload budgets. `test/desktop-panel-host.test.ts` uses the real SDK against a local pipe/socket Host fixture to check routing, coalescing, actions, reconnects and cleanup.
+`test/desktop-panel.test.ts` checks ownership, saved records, fork isolation, selection, graph/event pagination and payload budgets. `test/desktop-conversation.test.ts` checks live projection, saved-history ownership, cache invalidation and stale-read rejection. `test/desktop-panel-host.test.ts` uses the real SDK against a local pipe/socket Host fixture to check capability negotiation, routing, coalescing, actions, history loading, reconnects and cleanup. `test/record-settled.test.ts` covers per-run settlement, queued cancellation and persistence-hook failures. `test/owned-record-history.test.ts` reloads real main-session files to check nested/workflow history, resumed results, graph edges and top-level access boundaries.
 
 For an interactive PiDesk smoke test:
 
 1. Start two main sessions in the same directory and launch agents in both.
-2. Open Subagents in A: only A's agents and counts should appear. Switch to B and verify the inverse; switch back to A and check the latest state.
-3. Complete/fail an agent in the inactive session and confirm it never appears in the active session's list or detail.
-4. Search/filter/select a task, request stop, and confirm it. The other session's agents must keep their state.
-5. Hide and reopen the panel, reload/resume the session, and interrupt/reconnect the View transport. Confirm there is one stable Subagents tab and no duplicate updates.
+2. Open Subagents in A: only A's graph and conversation should appear. Switch to B and verify the inverse; switch back to A and check the latest state.
+3. Select main, a running child and a nested/workflow child. Check streaming text, tool states and control ownership. Complete/fail an agent in the inactive main session and confirm it never appears in the active workspace.
+4. Load earlier records, return to the latest window, change graph pages and switch nodes. Check that selected conversations and the Host's reading/follow state behave as expected.
+5. Request stop and confirm it for a top-level child. Other sessions' agents must keep their state.
+6. Hide and reopen the panel, reload/resume the session, and interrupt/reconnect the View transport. Confirm one stable Subagents tab, owned saved conversations and no duplicate listeners or updates.
+7. Connect an older Host without workspace support and verify the upgrade message and refresh-only controls.

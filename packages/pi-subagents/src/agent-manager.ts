@@ -22,6 +22,7 @@ import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { VIEW_SESSION_OWNER_ENTRY_TYPE, type ViewSessionOwner } from "@pidesk/view-sdk";
 import { worktreeLost } from "./agent-record-entry.js";
 import { resumeAgent, runAgent, type ToolActivity } from "./agent-runner.js";
 import { getAgentConfig } from "./agent-types.js";
@@ -33,6 +34,8 @@ import type { CompiledSchema } from "./workflow/json-schema.js";
 import { cleanupWorktree, createWorktree, isWorktreeIsolationEnabled, pruneWorktrees, } from "./worktree.js";
 
 export type OnAgentComplete = (record: AgentRecord) => void;
+/** Fired once per settled run or retained queued cancellation, for every ownership scope. */
+export type OnAgentRecordSettled = (record: AgentRecord) => void;
 export type OnAgentStart = (record: AgentRecord) => void;
 /**
  * Fired by `steer()` once a message is delivered or queued. Every steer path
@@ -213,7 +216,7 @@ interface SpawnOptions {
    * `resume`). A name is taken back only while nothing else holds it — see
    * `reclaimable`.
    */
-  reclaim?: { id?: string; handle?: string; alias?: string };
+  reclaim?: { id?: string; handle?: string; alias?: string; prompt?: string };
   model?: Model<any>;
   maxTurns?: number;
   isolated?: boolean;
@@ -398,6 +401,8 @@ export class AgentManager {
   private agents = new Map<string, AgentRecord>();
   private cleanupInterval: ReturnType<typeof setInterval>;
   private onComplete?: OnAgentComplete;
+  private onRecordSettled?: OnAgentRecordSettled;
+  private inRecordSettledHook = false;
   private onStart?: OnAgentStart;
   private onCompact?: OnAgentCompact;
   private onUsage?: OnAgentUsage;
@@ -472,6 +477,23 @@ export class AgentManager {
     // Cleanup completed agents after 10 minutes (but keep sessions for resume)
     this.cleanupInterval = setInterval(() => this.cleanup(), 60_000);
     this.cleanupInterval.unref();
+  }
+
+  /** Set the persistence hook independently of user-facing lifecycle notifications. */
+  setOnRecordSettled(callback?: OnAgentRecordSettled): void {
+    this.onRecordSettled = callback;
+  }
+
+  private notifyRecordSettled(record: AgentRecord): void {
+    const wasInRecordSettledHook = this.inRecordSettledHook;
+    this.inRecordSettledHook = true;
+    try {
+      this.onRecordSettled?.(record);
+    } catch (err) {
+      console.warn("[pi-subagents] onRecordSettled callback failed", err);
+    } finally {
+      this.inRecordSettledHook = wasInRecordSettledHook;
+    }
   }
 
   /** Update the max concurrent background agents limit. */
@@ -607,6 +629,7 @@ export class AgentManager {
         : this.reclaimable(options.reclaim?.handle, options.reclaim?.id)
           ?? assignHandle(handleBase(type), this.takenHandles()),
       description: options.description,
+      prompt: options.reclaim?.prompt ?? prompt,
       // Reclaimed here, or filled in below from `name` — in which case it must
       // see the handle this record just took, since both come out of the same
       // namespace.
@@ -636,7 +659,10 @@ export class AgentManager {
       parentAgentId: options.parentAgentId,
       workflowId: options.workflowId,
       maxSubagentDepth: options.maxSubagentDepth,
-      rootSessionId: options.rootSessionId,
+      // Internal top-level callers (such as the agent-generation wizard) may
+      // omit the root. Owned spawns must inherit it explicitly: their caller
+      // context can name a child session rather than the owning main session.
+      rootSessionId: options.rootSessionId ?? (isTopLevelAgent(options) ? ctx.sessionManager?.getSessionId?.() : undefined),
       // A reopen continues this file until its session says otherwise (a fork
       // gets its own, set at session creation). Seeded so a run that fails
       // before it has a session still names the conversation in its saved
@@ -700,6 +726,7 @@ export class AgentManager {
       if (record) {
         record.status = "stopped";
         record.completedAt = Date.now();
+        this.notifyRecordSettled(record);
       }
       return false;
     }
@@ -758,6 +785,7 @@ export class AgentManager {
           record.status = "error";
           record.error = err instanceof Error ? err.message : String(err);
           record.completedAt = Date.now();
+          this.notifyRecordSettled(record);
           this.onComplete?.(record);
         } else {
           this.agents.delete(id);
@@ -874,6 +902,7 @@ export class AgentManager {
       if (record.status !== "running") {
         this.chargePool(record.chargedPool, -1);
         record.worktreeResult = await cleanupWorktree(pi, baseCwd, wt, options.description);
+        this.notifyRecordSettled(record);
         this.drainQueue();
         return;
       }
@@ -938,6 +967,15 @@ export class AgentManager {
       },
       onSessionCreated: (session) => {
         record.session = session;
+        // Explicit ownership keeps persisted child transcripts in their panel. No naming/path heuristics.
+        const sessionManager = session.sessionManager;
+        const owner: ViewSessionOwner = { panelId: "subagents", rootSessionId: record.rootSessionId ?? "" };
+        if (owner.rootSessionId && sessionManager?.appendCustomEntry
+          && !sessionManager.getBranch().some(entry => entry.type === "custom" && entry.customType === VIEW_SESSION_OWNER_ENTRY_TYPE
+            && entry.data && typeof entry.data === "object" && (entry.data as ViewSessionOwner).panelId === owner.panelId
+            && (entry.data as ViewSessionOwner).rootSessionId === owner.rootSessionId)) {
+          sessionManager.appendCustomEntry(VIEW_SESSION_OWNER_ENTRY_TYPE, owner);
+        }
         // Capture now, while the session object exists: after eviction this
         // path is the only thing that can reopen the conversation, and an
         // in-memory session reports undefined, which correctly means
@@ -1092,6 +1130,7 @@ export class AgentManager {
     record.blocking = false;
     const pool = record.chargedPool;
     this.chargePool(pool, -1);
+    this.notifyRecordSettled(record);
 
     if (guardCallback) {
       try { this.onComplete?.(record); } catch { /* ignore completion side-effect errors */ }
@@ -1308,6 +1347,9 @@ export class AgentManager {
     signal?: AbortSignal,
     options?: ResumeOptions,
   ): Promise<AgentRecord | undefined> {
+    // Keep old terminal states stable until all synchronous notifications finish,
+    // including other records in an abortAll batch resumed from this hook.
+    if (this.inRecordSettledHook) await Promise.resolve();
     const record = this.agents.get(id);
     if (!record?.session) return undefined;
 
@@ -1353,6 +1395,7 @@ export class AgentManager {
               record.status = "error";
               record.error = err instanceof Error ? err.message : String(err);
               record.completedAt = Date.now();
+              this.notifyRecordSettled(record);
               this.onComplete?.(record);
             }
           },
@@ -1420,6 +1463,7 @@ export class AgentManager {
       // its children unless it was cut short, and none may outlive it —
       // nothing else can reach them.
       this.abortOwnedChildren(id);
+      this.notifyRecordSettled(record);
       return record.result ?? "";
     })();
     record.promise = run;
@@ -1481,8 +1525,19 @@ export class AgentManager {
 
     record.status = "running";
     record.startedAt = Date.now();
-    if (occupiesPoolSlot(record)) this.runningBackground++;
-    this.onStart?.(record);
+    const takesPoolSlot = occupiesPoolSlot(record);
+    if (takesPoolSlot) this.runningBackground++;
+    try {
+      this.onStart?.(record);
+    } catch (err) {
+      // The runner's settle path is not installed yet, so release this start here.
+      this.failResume(record, err);
+      if (takesPoolSlot) this.runningBackground--;
+      this.notifyRecordSettled(record);
+      try { this.onComplete?.(record); } catch { /* ignore completion side-effect errors */ }
+      this.drainQueue();
+      return;
+    }
 
     // Fresh abort controller so /agents stop and steering target THIS run rather
     // than the previous one's settled controller.
@@ -1513,7 +1568,8 @@ export class AgentManager {
       }
       // Children of a resumed turn cut short must not outlive it.
       this.abortOwnedChildren(id);
-      if (occupiesPoolSlot(record)) this.runningBackground--;
+      if (takesPoolSlot) this.runningBackground--;
+      this.notifyRecordSettled(record);
       try { this.onComplete?.(record); } catch { /* ignore completion side-effect errors */ }
       this.drainQueue();
     };
@@ -1690,6 +1746,7 @@ export class AgentManager {
       this.dequeue(q => q.id === id);
       record.status = "stopped";
       record.completedAt = Date.now();
+      this.notifyRecordSettled(record);
       return true;
     }
 
@@ -1731,6 +1788,7 @@ export class AgentManager {
       id: record.id,
       type: record.type,
       description: record.description,
+      prompt: record.prompt,
       sessionFile: record.sessionFile,
       completedAt: record.completedAt ?? Date.now(),
       worktreeLost: worktreeLost(record) || undefined,
@@ -1797,12 +1855,15 @@ export class AgentManager {
   /** Abort all running and queued agents immediately. */
   abortAll(): number {
     let count = 0;
-    // Clear queued agents first
+    const settled: AgentRecord[] = [];
+    // Clear queued agents first. Notify only after the whole batch is stopped
+    // and dequeued: a hook may drain the queue or reenter abortAll().
     for (const queued of this.queue) {
       const record = this.agents.get(queued.id);
-      if (record) {
+      if (record?.status === "queued") {
         record.status = "stopped";
         record.completedAt = Date.now();
+        settled.push(record);
         count++;
       }
     }
@@ -1816,6 +1877,7 @@ export class AgentManager {
         count++;
       }
     }
+    for (const record of settled) this.notifyRecordSettled(record);
     return count;
   }
 

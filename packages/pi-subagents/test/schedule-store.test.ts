@@ -6,12 +6,19 @@
  */
 
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import type * as FsModule from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveStorePath, ScheduleStore } from "../src/schedule-store.js";
 import type { ScheduledSubagent } from "../src/types.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof FsModule>();
+  return { ...actual, readFileSync: vi.fn(actual.readFileSync) };
+});
 
 function makeJob(overrides: Partial<ScheduledSubagent> = {}): ScheduledSubagent {
   return {
@@ -38,12 +45,14 @@ describe("ScheduleStore", () => {
   });
 
   afterEach(() => {
+    vi.mocked(readFileSync).mockReset();
     rmSync(tmp, { recursive: true, force: true });
   });
 
   it("resolveStorePath produces session-scoped path under .pi/subagent-schedules/", () => {
-    const p = resolveStorePath("/repo", "abc123");
-    expect(p).toBe("/repo/.pi/subagent-schedules/abc123.json");
+    const cwd = join(tmp, "repo");
+    const p = resolveStorePath(cwd, "abc123");
+    expect(p).toBe(join(cwd, ".pi", "subagent-schedules", "abc123.json"));
   });
 
   it("starts empty and round-trips a job through add/list", () => {
@@ -156,17 +165,20 @@ describe("ScheduleStore", () => {
     expect(store.list()).toHaveLength(1);
   });
 
-  it("fails fast on a lock held by a live foreign process", () => {
+  it("fails fast on a lock held by a live foreign process", async () => {
     const file = join(tmp, "s.json");
     const lockFile = file + ".lock";
-    // A live child stands in for a foreign holder (PID 1 is EPERM-invisible).
-    const holder = spawn("sleep", ["30"]);
+    // Use Node so the fixture does not require a Unix sleep executable.
+    const holder = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"], { stdio: "ignore" });
+    await once(holder, "spawn");
+    const exited = once(holder, "exit");
     writeFileSync(lockFile, String(holder.pid));
     try {
       const store = new ScheduleStore(file);
       expect(() => store.add(makeJob())).toThrow(/locked by live process/);
     } finally {
       holder.kill();
+      await exited;
     }
   });
 
@@ -184,13 +196,13 @@ describe("ScheduleStore", () => {
     const file = join(tmp, "s.json");
     const lockFile = file + ".lock";
     writeFileSync(lockFile, String(process.pid));
-    chmodSync(lockFile, 0o000);
-    try {
-      const store = new ScheduleStore(file);
-      expect(() => store.add(makeJob())).toThrow(/unreadable/);
-    } finally {
-      chmodSync(lockFile, 0o644);
-    }
+    const store = new ScheduleStore(file);
+    // chmod(000) still permits reads on Windows and when the tests run as root.
+    vi.mocked(readFileSync).mockImplementationOnce(() => {
+      throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+    });
+    expect(() => store.add(makeJob())).toThrow(/unreadable/);
+    expect(readFileSync).toHaveBeenLastCalledWith(lockFile, "utf-8");
     expect(existsSync(lockFile)).toBe(true);
   });
 

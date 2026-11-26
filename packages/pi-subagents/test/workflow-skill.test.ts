@@ -9,17 +9,23 @@
  * `workflow-tool-description.test.ts` checks the contract of the pair.
  */
 
+import type * as NodeFs from "node:fs";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fullWorkflowToolDescription, workflowToolDescription } from "../src/workflow/tool-description.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFs>();
+  return { ...actual, readFileSync: vi.fn(actual.readFileSync) };
+});
 
 const SKILL_FILE = fileURLToPath(new URL("../skills/workflow-authoring/SKILL.md", import.meta.url));
 const readSkill = () => readFileSync(SKILL_FILE, "utf8");
 
 /** The YAML frontmatter as flat `key: value` pairs, and the body after it. */
 function parseSkill(text: string): { front: Record<string, string>; body: string } {
-  const match = text.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+  const match = text.replace(/\r\n/g, "\n").match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
   if (!match) throw new Error("SKILL.md has no frontmatter block");
   const front: Record<string, string> = {};
   for (const line of match[1].split("\n")) {
@@ -115,6 +121,23 @@ describe("the inline reference", () => {
     expect(inline).toContain(parseSkill(readSkill()).body.trim());
     expect(inline).not.toContain("name: workflow-authoring");
     expect(inline).not.toMatch(/^---$/m);
+  });
+
+  it.each([
+    { name: "LF", eol: "\n" },
+    { name: "CRLF", eol: "\r\n" },
+  ])("strips frontmatter from $name skill files and preserves the normalized body", ({ eol }) => {
+    const source = readSkill().replace(/\r\n/g, "\n").replace(/\n/g, eol);
+    const { front, body } = parseSkill(source);
+    expect(front.name).toBe("workflow-authoring");
+    vi.mocked(readFileSync).mockReturnValueOnce(source);
+
+    const description = workflowToolDescription("inline");
+
+    expect(description).toContain(body.trim());
+    expect(description).not.toContain("name: workflow-authoring");
+    expect(description).not.toMatch(/^---$/m);
+    expect(description).not.toContain("\r");
   });
 
   it("leaves the default unchanged", () => {

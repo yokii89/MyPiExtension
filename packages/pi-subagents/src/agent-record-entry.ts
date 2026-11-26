@@ -1,12 +1,11 @@
 /**
- * agent-record-entry.ts — what a finished top-level agent leaves behind in the session.
+ * agent-record-entry.ts — what a finished agent leaves behind in its root session.
  *
  * The live record is evicted about ten minutes after the agent finishes, read or
- * not, and is gone after a reload or a restart. Its completion notification
- * carries only a preview of the result and points at `get_subagent_result` for
- * the rest, so that pointer has to outlive the record: the final record is
- * appended to the session as this entry, and `get_subagent_result` falls back
- * to it.
+ * not, and is gone after a reload or a restart. Every ownership class leaves
+ * this snapshot so the desktop graph can reconstruct its completed nodes.
+ * Top-level completion notifications carry only a result preview and point at
+ * `get_subagent_result`, which also falls back to these snapshots after eviction.
  *
  * It is also what lets `Agent({ resume })` reopen an evicted agent: the entry
  * names the session file the conversation lives in, so the id the model holds
@@ -19,7 +18,7 @@ import { resolveSpawnType } from "./agent-types.js";
 import type { AgentRecord, SubagentType } from "./types.js";
 import { getLifetimeTotal } from "./usage.js";
 
-/** `customType` of the session entry a finished top-level agent appends. */
+/** `customType` of the root-session entry a finished agent leaves behind. */
 export const AGENT_RECORD_ENTRY_TYPE = "subagents:record";
 
 /** The persisted snapshot of a finished agent. */
@@ -32,8 +31,14 @@ export interface AgentRecordEntryData {
   error?: string;
   startedAt: number;
   completedAt?: number;
+  /** Original requested task, for a truthful preview when no transcript remains. */
+  prompt?: string;
   /** Owning main session; used to keep desktop history out of other sessions and forks. */
   rootSessionId?: string;
+  /** Actual delegation owner; retained for graph edges and scoped controls after reload. */
+  parentAgentId?: string;
+  /** Workflow ownership is not a synthetic parent-agent relationship. */
+  workflowId?: string;
   toolUses?: number;
   /** Display tokens for this agent only, excluding descendants and cache reads. */
   ownTokens?: number;
@@ -69,12 +74,15 @@ export function agentRecordEntryData(record: AgentRecord): AgentRecordEntryData 
     id: record.id,
     type: record.type,
     description: record.description,
+    prompt: record.prompt,
     status: record.status,
     result: record.result,
     error: record.error,
     startedAt: record.startedAt,
     completedAt: record.completedAt,
     rootSessionId: record.rootSessionId,
+    parentAgentId: record.parentAgentId,
+    workflowId: record.workflowId,
     toolUses: record.toolUses,
     ownTokens: getLifetimeTotal(record.ownUsage),
     sessionFile: record.sessionFile,
@@ -91,9 +99,11 @@ export function isAgentRecordEntryData(data: unknown): data is AgentRecordEntryD
 }
 
 /**
- * The latest persisted record of `id` on the current branch. A resumed agent
- * appends a new entry on each finish, so the last one wins; an entry on an
- * abandoned branch is not this conversation's.
+ * The latest persisted top-level record of `id` on the current branch. A
+ * resumed agent appends a new entry on each finish, so the last one wins;
+ * an entry on an abandoned branch is not this conversation's. Owned children
+ * remain visible to desktop history, but cannot acquire top-level tool access
+ * after their live records have been evicted or lost to a reload.
  *
  * When `matchHandle` is set, the handle and alias match too, case-insensitively
  * like `@handle`, and only if no entry's id is `id`. Resume leaves it off: it
@@ -108,6 +118,11 @@ export function findAgentRecordEntry(ctx: ExtensionContext, id: string, matchHan
     const entry = entries[i];
     if (entry.type !== "custom" || entry.customType !== AGENT_RECORD_ENTRY_TYPE) continue;
     if (!isAgentRecordEntryData(entry.data)) continue;
+    if (entry.data.parentAgentId !== undefined || entry.data.workflowId !== undefined) {
+      // An exact owned id is a refusal, never a fallback to another agent's name.
+      if (entry.data.id === id) return undefined;
+      continue;
+    }
     if (entry.data.id === id) return entry.data;
     if (
       matchHandle &&

@@ -22,6 +22,7 @@ import {
   resolveWorkflowSource,
   savedWorkflowRoots,
 } from "../src/workflow/saved.js";
+import { directorySymlinkType } from "./helpers/symlink-fixtures.js";
 
 const SCRIPT = "export const meta = { name: 'demo', description: 'A demo' }\nreturn 1\n";
 
@@ -177,7 +178,7 @@ describe("saved workflows on disk", () => {
       writeFileSync(join(real, "demo.js"), SCRIPT);
       try {
         mkdirSync(join(tmpDir, ".pi"), { recursive: true });
-        symlinkSync(real, projectRoot(), "dir");
+        symlinkSync(real, projectRoot(), directorySymlinkType);
         expect(readSavedWorkflow("demo", tmpDir).ok).toBe(false);
       } finally {
         rmSync(real, { recursive: true, force: true });

@@ -168,7 +168,7 @@ Two asymmetries to know about, stated as they are:
 - **Stop takes an id only**: its `getRecord` is the manager's plain lookup. Consume takes an id *or* an `@handle`: its `consumeResult` (both wired in the `session_start` handler, `src/index.ts`) goes through `resolveAgentRef`.
 - **Consume checks `parentAgentId` but not `workflowId`** (`consumeResult`, `src/index.ts`). A workflow-owned agent's result can be marked consumed over the bus even though the same agent cannot be stopped.
 
-The lifecycle events do **not** use this check. `subagents:created`, `:started`, `:completed`, `:failed`, `:steered` and `:compacted` fire for nested and workflow agents too, with `parentAgentId` or `workflowId` set (#442). To see only the session's own agents, ignore events where either is set; up to 0.24 the events carried only those. After the event fires, the `isTopLevelAgent` checks in the `AgentManager` callbacks (`src/index.ts`) still keep nested and workflow agents out of completion messages, the saved `subagents:record` and the widget. A nested or workflow agent sends `subagents:created` when it starts (it is never queued), and again on each resume.
+The lifecycle events do **not** use this check. `subagents:created`, `:started`, `:completed`, `:failed`, `:steered` and `:compacted` fire for nested and workflow agents too, with `parentAgentId` or `workflowId` set (#442). To see only the session's own agents, ignore events where either is set; up to 0.24 the events carried only those. After the event fires, the `isTopLevelAgent` checks in the `AgentManager` callbacks (`src/index.ts`) still keep nested and workflow agents out of completion messages and the widget. Terminal snapshots for every ownership class are saved separately in the root main session. A nested or workflow agent sends `subagents:created` when it starts (it is never queued), and again on each resume.
 
 What reaches which kind of agent:
 
@@ -178,13 +178,15 @@ flowchart TB
     T1["lifecycle events"]
     T2["get / list"]
     T3["stop / steer / consume"]
-    T4["completion notification, subagents:record entry, widget"]
+    T4["completion notification, widget"]
+    T5["subagents:record entry in root main session"]
   end
   subgraph owned["Owned agent: parentAgentId or workflowId set"]
     O1["lifecycle events, with owner fields"]
     O2["get / list, with owner fields"]
     O3["stop / steer: refused by assertOwned"]
-    O4["no notification, no subagents:record, no widget row"]
+    O4["no notification, no widget row"]
+    O5["subagents:record entry in root main session, with owner fields"]
   end
 ```
 
@@ -229,7 +231,11 @@ Fire-and-forget is the intended use: the reply carries nothing to act on, and th
 
 Consumption is not terminal. An `@handle` steer un-consumes the record (the mention handler, `src/index.ts`) because the agent's reply to that message still needs relaying. A background resume (`AgentManager.resume`) does too, because the record is starting a new run, and so does handing a foreground agent to the background (`AgentManager.sendToBackground`), because its result now has to reach the parent as a notification.
 
-One related thing that lives nowhere else: on every top-level settle, pi-subagents writes a session entry — not an event — via `pi.appendEntry("subagents:record", …)` (the manager's completion callback, `src/index.ts`, and the Agent tool's foreground `resume` branch, which settles inline without that callback; the shape is `AgentRecordEntryData` in `src/agent-record-entry.ts`), carrying `id`, `type`, `description`, `status`, `result`, `error`, `startedAt` and `completedAt`, plus `sessionFile`, `handle` and `alias` when the agent has them, and `worktreeLost: true` when its work lived in a worktree that has since been removed. `get_subagent_result` answers from it once the live record is gone, by id or by the entry's handle or alias. `Agent({ resume })` reopens the agent's session from its id, and the entry also serves cross-extension history reconstruction. It is append-only history, not something to react to.
+Terminal snapshots are session entries. `AgentManager.setOnRecordSettled` is independent of completion-notification callbacks and covers actual spawns, foreground/background resumes and queued paths that reach a terminal state while retaining their record. In `src/index.ts`, this hook is the sole writer: `pi.appendEntry("subagents:record", agentRecordEntryData(record))` appends top-level, nested and workflow-owned snapshots to the root main session.
+
+`AgentRecordEntryData` in `src/agent-record-entry.ts` keeps its existing schema: identity and ownership (`id`, `rootSessionId`, `parentAgentId`, `workflowId`), type and description, original task, status, result, error, timestamps, own statistics, and any existing `sessionFile`, `handle`, `alias` and `worktreeLost`. Saving a terminal snapshot does not enable full pi-session persistence for nested agents.
+
+`findAgentRecordEntry` serves top-level tools and excludes saved entries with `parentAgentId` or `workflowId`. Once a live top-level record is gone, `get_subagent_result` can read its saved result by id, handle or alias, and `Agent({ resume })` can reopen its recorded `sessionFile` when available. The PiDesk panel separately reads snapshots with a matching `rootSessionId` from the current branch, taking the last entry per id and letting live records override history. Snapshots do not extend workflow scheduling recovery; journal replay alone creates no real `AgentRecord` or graph node. History never saved by older versions cannot always be backfilled. Consumers can reconstruct history from these append-only entries.
 
 ## Steering a running agent
 
@@ -243,7 +249,7 @@ It takes an id only, enforces the same top-level ownership guard as stop, and an
 
 `list` returns every agent the manager holds, in any status, nested and workflow agents included. Filter on `status`, `parentAgentId` and `workflowId` yourself.
 
-A record stays readable until the manager removes it: 10 minutes after the agent finishes (`cleanup` in `src/agent-manager.ts`; a nested agent's waits for its parent's record to go), or sooner, at a session start or switch, if its result was consumed (`clearCompleted(true)` keeps records whose result was not read). After that, `get` returns `Agent not found`, and only a top-level agent's saved `subagents:record` session entry remains.
+A record stays readable until the manager removes it: 10 minutes after the agent finishes (`cleanup` in `src/agent-manager.ts`; a nested agent's waits for its parent's record to go), or sooner, at a session start or switch, if its result was consumed (`clearCompleted(true)` keeps records whose result was not read). After that, `get` returns `Agent not found`; saved terminal snapshots remain in the root main session for top-level, nested and workflow agents. These snapshots do not recreate manager records: RPC `get` and `list` continue to read the manager's in-memory records.
 
 Both add two fields the events do not have. Both are computed when you ask, not stored on the record.
 

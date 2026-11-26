@@ -23,18 +23,18 @@
  * 0.80.8, where `ModelRuntime` is first exported). The repo's dev dependency is
  * pinned post-migration, so this runs by default — but it stays gated because CI
  * also runs the suite against the peer-range floor (see .github/workflows/ci.yml),
- * where Pi predates the migration. There we DYNAMICALLY import Pi and skip
- * cleanly; a static `import { ModelRuntime }` would be a link-time error.
+ * where Pi predates the migration. A namespace import lets us skip cleanly if
+ * ModelRuntime is absent; a named import would be a link-time error.
  */
 import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire, findPackageJSON } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import * as pi from "@earendil-works/pi-coding-agent";
 import { afterAll, describe, expect, it } from "vitest";
 
-// Dynamic, so this file LOADS on pre-migration Pi (a static `import { ModelRuntime }`
-// would be a link-time error there — 0.80.6 doesn't export it).
-const pi = (await import("@earendil-works/pi-coding-agent")) as Record<string, unknown>;
-const ModelRuntime = pi.ModelRuntime as
+const require = createRequire(import.meta.url);
+const ModelRuntime = (pi as unknown as Record<string, unknown>).ModelRuntime as
   | { create(opts?: Record<string, unknown>): Promise<ModelRuntimeLike> }
   | undefined;
 
@@ -68,9 +68,9 @@ describe.skipIf(!MIGRATED)("PR #152 reach: real ModelRegistry exposes .runtime (
     // class by file path, exactly the field the patch's cast depends on. If Pi
     // moves/renames/#privates it, THIS line fails loudly instead of the fix
     // silently no-op'ing back to the #151 bug.
-    const indexUrl = import.meta.resolve("@earendil-works/pi-coding-agent");
-    const mrUrl = indexUrl.replace(/index\.js$/, "core/model-registry.js");
-    const { ModelRegistry } = (await import(mrUrl)) as {
+    const manifest = findPackageJSON("@earendil-works/pi-coding-agent", import.meta.url);
+    if (!manifest) throw new Error("Cannot resolve the installed pi-coding-agent package");
+    const { ModelRegistry } = require(join(dirname(manifest), "dist/core/model-registry.js")) as {
       ModelRegistry: new (rt: ModelRuntimeLike) => { runtime?: unknown };
     };
 

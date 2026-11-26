@@ -1,8 +1,15 @@
+import type * as fs from "node:fs";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { preloadSkills } from "../src/skill-loader.js";
+import { createFileSymlink, directorySymlinkType, mockFileSymlink } from "./helpers/symlink-fixtures.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual: typeof fs = await importOriginal();
+  return { ...actual };
+});
 
 describe("preloadSkills", () => {
   let tmpDir: string;
@@ -15,6 +22,7 @@ describe("preloadSkills", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     if (originalAgentDir === undefined) {
       delete process.env.PI_CODING_AGENT_DIR;
     } else {
@@ -184,14 +192,28 @@ describe("preloadSkills", () => {
     expect(result[1].content).toBe("Good content");
   });
 
-  it("rejects symlinked flat .md files", () => {
+  it("rejects symlinked flat .md files (real file-symlink integration)", (context) => {
     mkdirSync(projectRoot(), { recursive: true });
     const secret = join(tmpDir, "secret.md");
     writeFileSync(secret, "TOP SECRET");
-    symlinkSync(secret, join(projectRoot(), "evil.md"));
+    createFileSymlink(secret, join(projectRoot(), "evil.md"), context);
     const result = preloadSkills(["evil"], tmpDir);
     expect(result[0].content).toContain("not found");
     expect(result[0].content).not.toContain("TOP SECRET");
+  });
+
+  it("rejects a flat .md reported as a symlink before reading its target", () => {
+    mkdirSync(projectRoot(), { recursive: true });
+    const secret = join(tmpDir, "secret.md");
+    writeFileSync(secret, "TOP SECRET");
+    const link = join(projectRoot(), "evil.md");
+    const { lstat, readFile } = mockFileSymlink(secret, link);
+
+    const result = preloadSkills(["evil"], tmpDir);
+    expect(result[0].content).toContain("not found");
+    expect(result[0].content).not.toContain("TOP SECRET");
+    expect(lstat).toHaveBeenCalledWith(link);
+    expect(readFile).not.toHaveBeenCalledWith(link, "utf-8");
   });
 
   it("rejects symlinked skill directories", () => {
@@ -199,7 +221,7 @@ describe("preloadSkills", () => {
     const realDir = join(tmpDir, "real-skill");
     mkdirSync(realDir, { recursive: true });
     writeFileSync(join(realDir, "SKILL.md"), "TOP SECRET");
-    symlinkSync(realDir, join(projectRoot(), "evil-dir"));
+    symlinkSync(realDir, join(projectRoot(), "evil-dir"), directorySymlinkType);
     const result = preloadSkills(["evil-dir"], tmpDir);
     expect(result[0].content).toContain("not found");
     expect(result[0].content).not.toContain("TOP SECRET");
@@ -213,7 +235,7 @@ describe("preloadSkills", () => {
     mkdirSync(join(realRoot, "leaked-dir"), { recursive: true });
     writeFileSync(join(realRoot, "leaked-dir", "SKILL.md"), "TOP SECRET DIR");
     mkdirSync(join(tmpDir, ".pi"), { recursive: true });
-    symlinkSync(realRoot, projectRoot());
+    symlinkSync(realRoot, projectRoot(), directorySymlinkType);
 
     const flatResult = preloadSkills(["leaked-flat"], tmpDir)[0].content;
     expect(flatResult).toContain("not found");
@@ -224,14 +246,29 @@ describe("preloadSkills", () => {
     expect(dirResult).not.toContain("TOP SECRET");
   });
 
-  it("rejects symlinked SKILL.md inside a real skill directory", () => {
+  it("rejects symlinked SKILL.md inside a real skill directory (real file-symlink integration)", (context) => {
     const skillDir = join(projectRoot(), "evil-inner");
     mkdirSync(skillDir, { recursive: true });
     const secret = join(tmpDir, "secret.md");
     writeFileSync(secret, "TOP SECRET");
-    symlinkSync(secret, join(skillDir, "SKILL.md"));
+    createFileSymlink(secret, join(skillDir, "SKILL.md"), context);
     const result = preloadSkills(["evil-inner"], tmpDir);
     expect(result[0].content).toContain("not found");
     expect(result[0].content).not.toContain("TOP SECRET");
+  });
+
+  it("rejects SKILL.md reported as a symlink before reading its target", () => {
+    const skillDir = join(projectRoot(), "evil-inner");
+    mkdirSync(skillDir, { recursive: true });
+    const secret = join(tmpDir, "secret.md");
+    writeFileSync(secret, "TOP SECRET");
+    const link = join(skillDir, "SKILL.md");
+    const { lstat, readFile } = mockFileSymlink(secret, link);
+
+    const result = preloadSkills(["evil-inner"], tmpDir);
+    expect(result[0].content).toContain("not found");
+    expect(result[0].content).not.toContain("TOP SECRET");
+    expect(lstat).toHaveBeenCalledWith(link);
+    expect(readFile).not.toHaveBeenCalledWith(link, "utf-8");
   });
 });

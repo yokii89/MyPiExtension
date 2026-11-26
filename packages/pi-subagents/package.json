@@ -31,11 +31,14 @@
     "typebox": "*"
   },
   "dependencies": {
-    "@pidesk/view-sdk": "^0.5.2",
+    "@pidesk/view-sdk": "file:../../vendor/pidesk-view-sdk-0.6.0.tgz",
     "ajv": "^8.20.0",
     "croner": "^10.0.1",
     "nanoid": "^5.1.16"
   },
+  "bundleDependencies": [
+    "@pidesk/view-sdk"
+  ],
   "scripts": {
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc",
     "prepublishOnly": "npm run lint && npm run typecheck && npm run test && npm run build",
@@ -53,9 +56,9 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.14",
-    "@earendil-works/pi-ai": "1.1.0",
-    "@earendil-works/pi-coding-agent": "1.1.0",
-    "@earendil-works/pi-tui": "1.1.0",
+    "@earendil-works/pi-ai": "1.4.0",
+    "@earendil-works/pi-coding-agent": "1.4.0",
+    "@earendil-works/pi-tui": "1.4.0",
     "@sinclair/typebox": "^0.34.49",
     "@types/node": "^25.5.0",
     "@vitest/coverage-istanbul": "^4.1.11",
@@ -69,7 +72,7 @@
         {
           "id": "subagents",
           "title": "Subagents",
-          "description": "当前主会话的子代理、运行状态与结果",
+          "description": "当前主会话的 Agent 关系图与任务会话信息流",
           "icon": "robot",
           "activation": "onSessionView"
         }

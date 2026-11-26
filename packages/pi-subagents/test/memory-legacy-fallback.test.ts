@@ -14,6 +14,7 @@ vi.mock("node:os", async (importOriginal) => {
 });
 
 import { resolveMemoryDir } from "../src/memory.js";
+import { directorySymlinkType } from "./helpers/symlink-fixtures.js";
 
 describe("resolveMemoryDir user-scope legacy fallback", () => {
   let tmpDir: string;
@@ -64,7 +65,7 @@ describe("resolveMemoryDir user-scope legacy fallback", () => {
     const target = join(tmpDir, "elsewhere");
     mkdirSync(target, { recursive: true });
     mkdirSync(join(fakeHome, ".pi", "agent-memory"), { recursive: true });
-    symlinkSync(target, join(fakeHome, ".pi", "agent-memory", "chronicler"));
+    symlinkSync(target, join(fakeHome, ".pi", "agent-memory", "chronicler"), directorySymlinkType);
 
     const dir = resolveMemoryDir("chronicler", "user", "/workspace");
     expect(dir).toBe(join(agentDir, "agent-memory", "chronicler"));

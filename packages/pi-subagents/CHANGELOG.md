@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **PiDesk Subagents now shows the session graph and conversation stream.** Select the main agent or a child to follow its messages and tool activity; saved transcripts load only when they carry an owner marker matching the current main session. Older Hosts that lack workspace support receive an upgrade prompt.
+
+### Changed
+- **The local PiDesk View SDK snapshot ships inside the Subagents package.** Standalone installs no longer depend on the repository's `vendor/` directory.
+
+### Fixed
+- **Resuming an agent preserves its original task description.** The continuation prompt still goes to the running session, while saved records, mentions and workflow recovery retain the first prompt for accurate previews.
+- **PiDesk keeps finished nested and workflow agents after reload/resume.** Their terminal snapshots are now saved in the owning main session; when no full conversation exists, the panel shows the retained task, result and error with an availability notice. History never saved by older versions cannot always be recovered.
+- **Tool descriptions handle Windows line endings consistently.** Workflow reference metadata is stripped from CRLF files, and custom Agent templates render the same content as their LF equivalents.
+- **A background resume that fails during startup no longer stalls waiting agents.** Startup callback failures release the run's concurrency slot, save its terminal state and allow the queue to continue.
+
 ## [0.26.3] - 2026-11-23
 
 > **⚠️ Note — `pi -p` now stays open until background agents and workflows finish** ([#452](https://github.com/tintinweb/pi-subagents/pull/452)). A script may run longer than before: there is no time limit by default, so set `headlessWaitMinutes` to cap it. SDK hosts that bind extensions without a mode are treated as print mode and wait too.

@@ -119,7 +119,7 @@ export function workflowToolDescription(mode: WorkflowToolExposureMode): string 
   if (mode === "skill") return fullWorkflowToolDescription;
   let body: string;
   try {
-    body = readFileSync(WORKFLOW_SKILL_PATH, "utf8").replace(/^---\n[\s\S]*?\n---\n/, "").trim();
+    body = readFileSync(WORKFLOW_SKILL_PATH, "utf8").replace(/\r\n/g, "\n").replace(/^---\n[\s\S]*?\n---\n/, "").trim();
   } catch (error) {
     console.warn(`[pi-subagents] workflowToolExposure is "inline" but ${WORKFLOW_SKILL_PATH} could not be read — using "skill": ${String(error)}`);
     return fullWorkflowToolDescription;

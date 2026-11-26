@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { frameBudgetViolations, VIEW_LIMITS } from "@pidesk/view-sdk";
+import { frameBudgetViolations, VIEW_LIMITS, type ViewAgentEvent, type ViewLimits } from "@pidesk/view-sdk";
 import { describe, expect, it } from "vitest";
 import { AGENT_RECORD_ENTRY_TYPE, agentRecordEntryData } from "../src/agent-record-entry.js";
 import { sessionDesktopAgents } from "../src/desktop-panel.js";
 import type { AgentRecord } from "../src/types.js";
-import { type DesktopAgent, newDesktopPanelState, renderDesktopPanel, SUBAGENTS_PANEL_ID } from "../src/ui/desktop-panel-view.js";
+import { type DesktopAgent, newDesktopPanelState, renderDesktopPanel, SUBAGENTS_MAIN_ID, SUBAGENTS_PANEL_ID } from "../src/ui/desktop-panel-view.js";
 
 type Branch = ReturnType<ExtensionContext["sessionManager"]["getBranch"]>;
 
@@ -71,51 +71,203 @@ describe("PiDesk subagent session scope", () => {
   });
 });
 
-describe("PiDesk first panel projection", () => {
-  it("uses the same stable panel id as the static contribution and ships the SDK dependency", () => {
+type Frame = ReturnType<typeof renderDesktopPanel>;
+
+function workspace(frame: Frame) {
+  expect(frame.root.type).toBe("agent-workspace");
+  if (frame.root.type !== "agent-workspace") throw new Error("Expected an agent workspace");
+  return frame.root;
+}
+
+function expectWithinBudget(frame: Frame, limits: ViewLimits): void {
+  for (const type of ["open", "update"]) {
+    const payload = type === "open"
+      ? { ...frame, title: "Subagents", placement: "panel", placementRequired: true, placementHint: { panelId: SUBAGENTS_PANEL_ID }, sessionId: "desktop-test", contributionKey: "ck:test-subagents" }
+      : frame;
+    expect(frameBudgetViolations({
+      root: frame.root, line: JSON.stringify({ v: "view/v1", id: "view-desktop-test", type, payload }),
+      limits, maxMessageBytes: limits.maxMessageBytes,
+    })).toEqual([]);
+  }
+}
+
+function events(count: number): ViewAgentEvent[] {
+  return Array.from({ length: count }, (_, i) => ({ id: `e${i}`, kind: "assistant", content: `message ${i}` }));
+}
+
+function expectEveryTaskReachable(agents: DesktopAgent[], limits: ViewLimits): void {
+  const state = newDesktopPanelState();
+  const seen = new Set<string>();
+  for (let index = 0; index <= agents.length; index++) {
+    const frame = renderDesktopPanel(agents, state, limits, 1000);
+    expectWithinBudget(frame, limits);
+    const root = workspace(frame);
+    expect(root.agents.some(agent => agent.id === SUBAGENTS_MAIN_ID)).toBe(true);
+    expect(root.agents.some(agent => agent.id === state.selectedId)).toBe(true);
+    expect(state.visibleIds).toEqual(new Set(root.agents.map(agent => agent.id)));
+    for (const agent of root.agents) seen.add(agent.id);
+    if (!frame.actions.some(action => action.id === "subagents:next" && !action.disabled)) break;
+    if (index === agents.length) throw new Error("Pagination did not terminate");
+    state.page++;
+  }
+  expect(agents.every(agent => seen.has(agent.id))).toBe(true);
+  const lastPage = state.page;
+  for (let page = lastPage; page > 0; page--) {
+    const frame = renderDesktopPanel(agents, state, limits, 1000);
+    expectWithinBudget(frame, limits);
+    expect(frame.actions.find(action => action.id === "subagents:previous")?.disabled).toBe(false);
+    state.page--;
+  }
+  const first = renderDesktopPanel(agents, state, limits, 1000);
+  expectWithinBudget(first, limits);
+  if (lastPage > 0) expect(first.actions.find(action => action.id === "subagents:previous")?.disabled).toBe(true);
+}
+
+describe("PiDesk workspace projection", () => {
+  it("uses the stable panel contribution and the vendored workspace SDK", () => {
     const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     expect(manifest.pidesk.contributes.panels).toContainEqual(expect.objectContaining({ id: SUBAGENTS_PANEL_ID, activation: "onSessionView" }));
-    expect(manifest.dependencies["@pidesk/view-sdk"]).toBe("^0.5.2");
+    expect(manifest.dependencies["@pidesk/view-sdk"]).toMatch(/^file:.*pidesk-view-sdk-0\.6\.0\.tgz$/);
   });
 
-  it("shows a scoped empty state and disables stop", () => {
+  it("shows the main agent and scoped empty state, and disables stop", () => {
     const frame = renderDesktopPanel([], newDesktopPanelState(), VIEW_LIMITS);
+    expect(workspace(frame).value).toBe(SUBAGENTS_MAIN_ID);
     expect(JSON.stringify(frame.root)).toContain("当前会话暂无子代理");
     expect(frame.actions.find(a => a.id === "subagents:stop")?.disabled).toBe(true);
+    expectWithinBudget(frame, VIEW_LIMITS);
   });
 
-  it("keeps totals scoped to the session while filtering and searching its tasks", () => {
+  it("preserves explicit selection and real parent edges", () => {
     const state = newDesktopPanelState();
-    state.filter = "active";
-    state.search = "AUTH";
-    const frame = renderDesktopPanel([
-      desktop({ id: "running", description: "auth routes", status: "running" }),
-      desktop({ id: "done", description: "auth tests", status: "completed" }),
-      desktop({ id: "other", description: "database", status: "running" }),
-    ], state, VIEW_LIMITS);
-    expect([...state.visibleIds]).toEqual(["running"]);
-    expect(JSON.stringify(frame.root)).toContain("共 3 个 · 进行中 2 · 已完成 1");
-    expect(JSON.stringify(frame.root)).not.toContain("auth tests");
+    state.selectedId = "done";
+    const agents = [desktop({ id: "running" }), desktop({ id: "done", parentAgentId: "running", status: "completed" })];
+    const frame = renderDesktopPanel(agents, state, VIEW_LIMITS);
+    expect(workspace(frame)).toMatchObject({ value: "done", streamAgentId: "done" });
+    expect(workspace(frame).agents.find(agent => agent.id === "done")?.parentId).toBe("running");
+    state.selectedId = SUBAGENTS_MAIN_ID;
+    expect(workspace(renderDesktopPanel(agents, state, VIEW_LIMITS)).value).toBe(SUBAGENTS_MAIN_ID);
+    expectWithinBudget(frame, VIEW_LIMITS);
   });
 
-  it("paginates every task instead of silently dropping over-budget list items", () => {
-    const state = newDesktopPanelState();
+  it("keeps an off-page selection while making every task reachable", () => {
     const agents = Array.from({ length: 111 }, (_, i) => desktop({ id: `a-${i}`, startedAt: i }));
-    const first = renderDesktopPanel(agents, state, VIEW_LIMITS);
-    expect(state.visibleIds.size).toBe(50);
-    expect(JSON.stringify(first)).toContain("1 / 3 页");
-    state.page = 2;
-    const last = renderDesktopPanel(agents, state, VIEW_LIMITS);
-    expect(state.visibleIds.size).toBe(11);
-    expect(JSON.stringify(last)).toContain("3 / 3 页");
-    expect(frameBudgetViolations({ root: last.root, line: JSON.stringify(last), limits: VIEW_LIMITS, maxMessageBytes: VIEW_LIMITS.maxMessageBytes })).toEqual([]);
+    expectEveryTaskReachable(agents, VIEW_LIMITS);
+    const state = newDesktopPanelState();
+    state.selectedId = "a-0";
+    for (const page of [0, 1, 2]) {
+      state.page = page;
+      const frame = renderDesktopPanel(agents, state, VIEW_LIMITS);
+      expect(workspace(frame).value).toBe("a-0");
+      expect(workspace(frame).agents.some(agent => agent.id === "a-0")).toBe(true);
+      expectWithinBudget(frame, VIEW_LIMITS);
+    }
   });
 
-  it("bounds long Unicode output and labels with a visible preview notice", () => {
-    const frame = renderDesktopPanel([desktop({ description: "测".repeat(80_000), result: "测".repeat(80_000) })], newDesktopPanelState(), VIEW_LIMITS);
-    expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThan(VIEW_LIMITS.maxMessageBytes);
-    expect(JSON.stringify(frame.root)).toContain("仅显示预览");
-    expect(frameBudgetViolations({ root: frame.root, line: JSON.stringify(frame), limits: VIEW_LIMITS, maxMessageBytes: VIEW_LIMITS.maxMessageBytes })).toEqual([]);
+  it("caps graph arrays without losing the main, selected task, or later pages", () => {
+    const limits = { ...VIEW_LIMITS, maxOptionItems: 5 };
+    const agents = Array.from({ length: 12 }, (_, i) => desktop({ id: `a${i}`, startedAt: i }));
+    expectEveryTaskReachable(agents, limits);
+  });
+
+  it("paginates newest-first event windows before the Host array cap", () => {
+    const limits = { ...VIEW_LIMITS, maxOptionItems: 5 };
+    const state = newDesktopPanelState();
+    const history = events(200);
+    const seen: string[] = [];
+    let frame = renderDesktopPanel([desktop()], state, limits, 1000, { conversation: { events: history } });
+    expect(workspace(frame).events.map(event => event.id)).toEqual(["e195", "e196", "e197", "e198", "e199"]);
+    for (let page = 0; page < 41; page++) {
+      expectWithinBudget(frame, limits);
+      const window = workspace(frame).events;
+      seen.push(...window.map(event => event.id));
+      expect(state.firstEventId).toBe(window[0]?.id);
+      if (!state.hasEarlier) break;
+      expect(workspace(frame).loadEarlierActionId).toBe("subagents:load-earlier");
+      state.eventBefore.set(state.selectedId!, state.firstEventId!);
+      frame = renderDesktopPanel([desktop()], state, limits, 1000, { conversation: { events: history } });
+    }
+    expect(seen).toHaveLength(200);
+    expect(new Set(seen)).toEqual(new Set(history.map(event => event.id)));
+    state.eventBefore.delete(state.selectedId!);
+    frame = renderDesktopPanel([desktop()], state, limits, 1000, { conversation: { events: history } });
+    expect(workspace(frame).events.at(-1)?.id).toBe("e199");
+    expectWithinBudget(frame, limits);
+  });
+
+  it("uses serialized graph bytes to paginate every task in both directions", () => {
+    const limits = { ...VIEW_LIMITS, maxMessageBytes: 8192 };
+    const agents = Array.from({ length: 20 }, (_, i) => desktop({ id: `a${i}`, startedAt: i, description: "x".repeat(600) }));
+    expectEveryTaskReachable(agents, limits);
+  });
+
+  it("trims optional ancestors without dropping byte-paginated tasks", () => {
+    const limits = { ...VIEW_LIMITS, maxMessageBytes: 8192 };
+    const agents = Array.from({ length: 20 }, (_, i) => desktop({
+      id: `a${i}`, startedAt: i, description: "x".repeat(600), parentAgentId: i === 0 ? undefined : `a${i - 1}`,
+    }));
+    expectEveryTaskReachable(agents, limits);
+    const state = newDesktopPanelState();
+    const frame = renderDesktopPanel(agents, state, limits, 1000);
+    const root = workspace(frame);
+    expect(root.agents.some(agent => agent.id === "a19")).toBe(true);
+    expect(root.agents.some(agent => agent.id === "a0")).toBe(true);
+    expect(root.notice).toContain("父链超过图预算");
+    for (const node of root.agents) {
+      if (node.parentId) expect(root.agents.some(parent => parent.id === node.parentId)).toBe(true);
+    }
+    expectWithinBudget(frame, limits);
+  });
+
+  it("bounds real Unicode event content and tool input with a truncation notice", () => {
+    const frame = renderDesktopPanel([desktop({ description: "测".repeat(80_000) })], newDesktopPanelState(), VIEW_LIMITS, 1000, {
+      conversation: { events: [{ id: "unicode", kind: "tool", content: "测🙂".repeat(80_000), input: "🙂测".repeat(80_000) }] },
+    });
+    const event = workspace(frame).events[0];
+    expect(Buffer.byteLength(event.content)).toBeLessThanOrEqual(32 * 1024);
+    expect(Buffer.byteLength(event.input!)).toBeLessThanOrEqual(16 * 1024);
+    expect(event.content).not.toContain("�");
+    expect(event.input).not.toContain("�");
+    expect(workspace(frame).notice).toContain("截断");
+    expectWithinBudget(frame, VIEW_LIMITS);
+  });
+
+  it("counts JSON escaping when clipping a single large event", () => {
+    const limits = { ...VIEW_LIMITS, maxMessageBytes: 8192 };
+    const state = newDesktopPanelState();
+    const frame = renderDesktopPanel([desktop()], state, limits, 1000, {
+      conversation: { events: [{ id: "escaped", kind: "tool", content: "\u0000\"\\测".repeat(20_000), input: "\u0001\"\\".repeat(20_000) }] },
+    });
+    expect(workspace(frame).events[0].id).toBe("escaped");
+    expect(workspace(frame).notice).toContain("截断");
+    expect(state.firstEventId).toBe("escaped");
+    expectWithinBudget(frame, limits);
+  });
+
+  it.each([
+    { maxNodes: 2 }, { maxOptionItems: 1 }, { maxMessageBytes: 1024 },
+  ])("returns a bounded diagnostic and clears stale controls/cursors for %o", patch => {
+    const limits = { ...VIEW_LIMITS, ...patch };
+    const state = newDesktopPanelState();
+    state.page = 10;
+    state.selectedId = "agent-a";
+    state.confirmStopId = "agent-a";
+    state.visibleIds.add("agent-a");
+    state.eventBefore.set("agent-a", "old-event");
+    state.firstEventId = "old-event";
+    state.hasEarlier = true;
+    const frame = renderDesktopPanel([desktop({ description: "x".repeat(600) })], state, limits, 1000, { conversation: { events: events(200) } });
+    expect(frame.root.type).toBe("text");
+    expect(JSON.stringify(frame.root)).toContain("预算");
+    expect(state.selectedId).toBeUndefined();
+    expect(state.confirmStopId).toBeUndefined();
+    expect(state.visibleIds.size).toBe(0);
+    expect(state.eventBefore.size).toBe(0);
+    expect(state.firstEventId).toBeUndefined();
+    expect(state.hasEarlier).toBe(false);
+    expect(state.page).toBe(0);
+    expect(frame.actions.some(action => action.id === "subagents:stop" || action.id === "subagents:confirm-stop")).toBe(false);
+    expectWithinBudget(frame, limits);
   });
 
   it("does not offer top-level stop for nested, workflow, saved, or terminal records", () => {

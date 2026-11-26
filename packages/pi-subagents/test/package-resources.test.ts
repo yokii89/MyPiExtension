@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -17,6 +17,7 @@ import {
   setProjectTrusted,
   unscopedShortName,
 } from "../src/package-resources.js";
+import { directorySymlinkType } from "./helpers/symlink-fixtures.js";
 
 describe("readSubagentManifest", () => {
   const dirs = ["./agents"];
@@ -111,7 +112,7 @@ describe("resolveDeclaredPaths", () => {
     const outside = mkdtempSync(join(tmpdir(), "pi-outside-"));
     try {
       writeFileSync(join(outside, "sneaky.md"), "x");
-      symlinkSync(outside, join(root, "escape"), "dir");
+      symlinkSync(outside, join(root, "escape"), directorySymlinkType);
       expect(resolveDeclaredPaths(root, ["./escape"], "agents")).toMatchObject({ dirs: [], files: [] });
     } finally {
       rmSync(outside, { recursive: true, force: true });
@@ -124,10 +125,9 @@ describe("resolveDeclaredPaths", () => {
     const linkDir = mkdtempSync(join(tmpdir(), "pi-link-"));
     const link = join(linkDir, "pkg");
     try {
-      symlinkSync(root, link, "dir");
+      symlinkSync(root, link, directorySymlinkType);
       expect(resolveDeclaredPaths(link, ["./agents"], "agents").dirs).toEqual([join(link, "agents")]);
     } finally {
-      unlinkSync(link);
       rmSync(linkDir, { recursive: true, force: true });
     }
   });
