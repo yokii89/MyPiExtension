@@ -381,6 +381,7 @@ describe("SubagentScheduler — fire path", () => {
     const optsArg = manager.spawn.mock.calls[0][4];
     expect(optsArg.bypassQueue).toBe(true);
     expect(optsArg.isBackground).toBe(true);
+    expect(optsArg.rootSessionId).toBe("sess-1");
   });
 
   it("fire passes the job's configuration as the invocation snapshot", () => {

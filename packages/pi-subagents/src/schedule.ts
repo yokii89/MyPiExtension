@@ -251,6 +251,7 @@ export class SubagentScheduler {
         description: job.description,
         isBackground: true,
         bypassQueue: true,
+        rootSessionId: ctx.sessionManager.getSessionId(),
         model: resolvedModel,
         maxTurns: job.max_turns,
         isolated: job.isolated,

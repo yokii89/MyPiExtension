@@ -27,6 +27,7 @@ import { inChildSessionContext } from "./child-context.js";
 import { CompletionOutbox, NOTIFICATION_HOLD_MS } from "./completion-outbox.js";
 import { type RpcHandle, registerRpcHandlers } from "./cross-extension-rpc.js";
 import { loadCustomAgents } from "./custom-agents.js";
+import { SubagentsDesktopPanel } from "./desktop-panel.js";
 import { GroupJoinManager } from "./group-join.js";
 import { isolationParam, resolveAgentInvocationConfig, resolveJoinMode } from "./invocation-config.js";
 import { describeMention, handleBase, isReservedHandle, parseMention, resolveHandleToType, stripAgentPrefix } from "./mention.js";
@@ -619,6 +620,15 @@ export default function (pi: ExtensionAPI) {
     pi.events.emit("subagents:steered", { ...toSubagentInfo(record), message });
   });
 
+  const desktopPanel = new SubagentsDesktopPanel(pi, manager, id => agentActivity.get(id)?.responseText);
+
+  function createTrackedActivity(maxTurns?: number, onStreamUpdate?: () => void) {
+    return createActivityTracker(maxTurns, () => {
+      onStreamUpdate?.();
+      desktopPanel.refresh();
+    });
+  }
+
   // Expose manager via Symbol.for() global registry for cross-package access.
   // Standard Node.js pattern for cross-package singletons (used by OpenTelemetry, etc.).
   // Documented for callers in docs/rpc.md ("The manager registry").
@@ -660,11 +670,16 @@ export default function (pi: ExtensionAPI) {
     // built with `undefined` renders `↻3` where the Agent tool renders `↻3≤20`.
     // Like the tool's own, it is a prediction — editing the agent file mid-run
     // leaves the displayed ceiling stale.
-    const { state, callbacks } = createActivityTracker(resolveEffectiveMaxTurns(dispatch.type, options?.maxTurns));
+    const { state, callbacks } = createTrackedActivity(resolveEffectiveMaxTurns(dispatch.type, options?.maxTurns));
     // Repaints are left to the manager's `onStart` callback, which already starts
     // the widget/fleet timers for agents that enter this way.
-    const id = manager.spawn(piRef, ctxRef, dispatch.type, prompt, { ...options, ...callbacks });
+    const id = manager.spawn(piRef, ctxRef, dispatch.type, prompt, {
+      ...options,
+      rootSessionId: ctxRef.sessionManager?.getSessionId?.(),
+      ...callbacks,
+    });
     agentActivity.set(id, state);
+    desktopPanel.refresh();
     return id;
   };
 
@@ -789,6 +804,7 @@ export default function (pi: ExtensionAPI) {
       watchHandoffKey(ctx.ui);
     }
     manager.clearCompleted(true);
+    desktopPanel.start(ctx);
     // Guard mirrors the `!scheduler.isActive()` pattern below: session_start
     // fires once per activation, but a double-bind must not leak listeners.
     if (!rpcHandle) {
@@ -1113,6 +1129,7 @@ export default function (pi: ExtensionAPI) {
       );
     }
     sessionEnded = true;
+    desktopPanel.stop();
     rpcHandle?.unsubSpawn();
     rpcHandle?.unsubStop();
     rpcHandle?.unsubPing();
@@ -1422,7 +1439,7 @@ export default function (pi: ExtensionAPI) {
     // this index, so it is written exactly once.
     const transcriptAnchor = existing.session?.messages.length ?? 0;
 
-    const { state: bgState, callbacks: bgCallbacks } = createActivityTracker(opts.maxTurns);
+    const { state: bgState, callbacks: bgCallbacks } = createTrackedActivity(opts.maxTurns);
     // resumeAgent has no onSessionCreated — the session predates this run —
     // so seed it directly, or the widget shows no context % for the agent.
     bgState.session = existing.session;
@@ -1488,6 +1505,8 @@ export default function (pi: ExtensionAPI) {
   });
   pi.on("agent_end", () => outbox.onAgentEnd());
   pi.on("agent_settled", () => outbox.onAgentEnd());
+  pi.on("session_tree", () => desktopPanel.refresh());
+  pi.on("tool_execution_end", () => desktopPanel.refresh());
 
   // ---- Headless drain (print / JSON mode) ----
   // Nothing follows a headless parent's run: pi prints its last message and
@@ -2254,7 +2273,7 @@ Terse command-style prompts produce shallow, generic work.
         // Tracked like a foreground spawn, so the widget row and the result
         // card show THIS run's `↻N≤M` and tool activity rather than the
         // previous run's. The session predates this run, so it is seeded here.
-        const { state: resumeState, callbacks: resumeCallbacks } = createActivityTracker(resumeMaxTurns);
+        const { state: resumeState, callbacks: resumeCallbacks } = createTrackedActivity(resumeMaxTurns);
         resumeState.session = existing.session;
         agentActivity.set(existing.id, resumeState);
         widget.markRunning(existing.id);
@@ -2312,7 +2331,7 @@ Terse command-style prompts produce shallow, generic work.
 
       // Background execution
       if (runInBackground) {
-        const { state: bgState, callbacks: bgCallbacks } = createActivityTracker(effectiveMaxTurns);
+        const { state: bgState, callbacks: bgCallbacks } = createTrackedActivity(effectiveMaxTurns);
 
         // Wrap onSessionCreated to wire output file streaming.
         // The callback lazily reads record.outputFile (set right after spawn)
@@ -2425,7 +2444,7 @@ Terse command-style prompts produce shallow, generic work.
         });
       };
 
-      const { state: fgState, callbacks: fgCallbacks } = createActivityTracker(effectiveMaxTurns, streamUpdate);
+      const { state: fgState, callbacks: fgCallbacks } = createTrackedActivity(effectiveMaxTurns, streamUpdate);
 
       // Wire session creation: register in widget + stream to output file.
       // The output file path is set synchronously after spawn (below),
@@ -2493,7 +2512,7 @@ Terse command-style prompts produce shallow, generic work.
           // Deliberately does NOT set fgId: that drives agentActivity, the
           // widget and the `finally` cleanup below, none of which should see an
           // agent that has no session and may never get one.
-          onQueued: (_id, ahead) => { queuedAhead = ahead; streamUpdate(); },
+          onQueued: (_id, ahead) => { queuedAhead = ahead; streamUpdate(); desktopPanel.refresh(); },
           ...fgCallbacks,
         }, (fgAgentId) => {
           // onSpawned: called synchronously after spawn, before onSessionCreated fires.
@@ -2693,6 +2712,7 @@ Terse command-style prompts produce shallow, generic work.
         onProgress: entries => {
           if (entries.length === 0) return;
           updateWorkflowProgressBatch(task, entries);
+          desktopPanel.refresh();
           workflowCards.request(task.id);
         },
         // The dialog's pause / skip / retry keys run through this; it is dropped

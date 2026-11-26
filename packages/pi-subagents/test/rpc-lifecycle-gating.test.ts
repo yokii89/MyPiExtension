@@ -145,7 +145,7 @@ describe("issue #142: RPC handlers + subagents:ready are gated on session_start"
       requestId,
       type: "general-purpose",
       prompt: "go",
-      options: { description: "rpc gating test" },
+      options: { description: "rpc gating test", rootSessionId: "forged-other-session" },
     });
 
     const reply = pi.events.emit.mock.calls.find(
@@ -154,6 +154,8 @@ describe("issue #142: RPC handlers + subagents:ready are gated on session_start"
     expect(reply, "spawn emitted a reply").toBeTruthy();
     expect(reply![1].success, `spawn succeeded, got: ${JSON.stringify(reply![1])}`).toBe(true);
     expect(reply![1].data.id).toBeTruthy();
+    const runtime = vi.mocked(runAgent).mock.lastCall![3].nestedRuntime!;
+    expect(runtime.manager.getRecord(reply![1].data.id)?.rootSessionId).toBe("s1");
   });
 
   // The RPC handler emits nothing itself: the event comes from the manager's

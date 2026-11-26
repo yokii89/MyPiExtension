@@ -163,6 +163,12 @@ Restrictions:
 
 ## UI
 
+### PiDesk desktop panel
+
+In PiDesk, **Subagents** in the right sidebar shows only the current main session's agents, including its live nested and workflow children. The ViewSDK panel provides status counts, search, filters, pagination, output/error previews, and confirmed stop for top-level tasks. Agent events and output streaming refresh the panel through the SDK frame scheduler. Completed top-level records with explicit session ownership survive reload/resume; tasks from other main sessions, even in the same directory, never enter the list or counts. [Desktop panel guide](docs/desktop-panel.md).
+
+### Terminal widget
+
 The extension renders a persistent widget above the editor showing active agents. By default it shows background runs only (`widgetMode: background`) — foreground agents already render inline as the `Agent` tool result, so the widget would otherwise double-render them. Switch to `all` (every agent) or `off` (hide the widget) via `/agents → Settings → Widget`:
 
 ```
@@ -423,7 +429,7 @@ allowed_subagents: support-file-finder, support-callsite-tracer   # or `all`
 
 The nested `Agent` tool lists the allowed agent types with their descriptions and tools, as the main session's does, and follows [`toolDescriptionMode`](#persistent-settings) `"compact"`.
 
-`allowed_subagents` is runtime-enforced. A comma-separated list restricts nesting to those types; `all` (or `"*"` / `true`, matching how `extensions:` and `skills:` take booleans) allows any enabled agent; omitted, empty, `none`, or `false` means no nested tools are injected at all. Unknown, disabled, and out-of-list types are rejected rather than falling back — regardless of the project's [fallback agent](#persistent-settings) setting, so a configured fallback can never hand a nested caller an agent outside its allowlist — and a nested `model:` is validated against [Model Scope](#model-scope) exactly like a top-level spawn. Result, resume, and steering operations are ownership-scoped, so a parent can control only its own children. A finished child stays available to its parent for as long as the parent's own record lasts, however long the parent runs; nested sessions live only in memory, so when the parent's record is evicted its children go with it and cannot be reopened. Nested records remain internal to that parent and do not appear in top-level tools or agent UI other than [FleetView](#fleetview) (which lists them under their parent with their own usage) and `/agents → Running agents`. Their results go to the parent instead: a parent that started background children keeps its run open until they finish, and gets each batch of results it has not already read through `get_subagent_result` as a further turn, so its final answer reflects them. A parent that is stopped, fails, or hits its turn limit first stops its nested children with it. They do write their own `.output` transcript (subject to the same `output_transcript` gate), filed under the root session's directory alongside their ancestors', so a nested run can still be inspected after the fact. Their token usage is folded into every ancestor's totals up to the top-level agent (lifecycle events, completion notifications, `/agents`), so nested spend stays attributable at any depth on surfaces where the children themselves stay hidden. A nested result that ends `stopped`, `aborted`, or `steered` is labelled as partial, the same guarantee top-level results carry.
+`allowed_subagents` is runtime-enforced. A comma-separated list restricts nesting to those types; `all` (or `"*"` / `true`, matching how `extensions:` and `skills:` take booleans) allows any enabled agent; omitted, empty, `none`, or `false` means no nested tools are injected at all. Unknown, disabled, and out-of-list types are rejected rather than falling back — regardless of the project's [fallback agent](#persistent-settings) setting, so a configured fallback can never hand a nested caller an agent outside its allowlist — and a nested `model:` is validated against [Model Scope](#model-scope) exactly like a top-level spawn. Result, resume, and steering operations are ownership-scoped, so a parent can control only its own children. A finished child stays available to its parent for as long as the parent's own record lasts, however long the parent runs; nested sessions live only in memory, so when the parent's record is evicted its children go with it and cannot be reopened. Nested records remain internal to that parent and do not appear in top-level tools or agent UI other than [FleetView](#fleetview) (which lists them under their parent with their own usage), `/agents → Running agents`, and the [PiDesk desktop panel](#pidesk-desktop-panel). Their results go to the parent instead: a parent that started background children keeps its run open until they finish, and gets each batch of results it has not already read through `get_subagent_result` as a further turn, so its final answer reflects them. A parent that is stopped, fails, or hits its turn limit first stops its nested children with it. They do write their own `.output` transcript (subject to the same `output_transcript` gate), filed under the root session's directory alongside their ancestors', so a nested run can still be inspected after the fact. Their token usage is folded into every ancestor's totals up to the top-level agent (lifecycle events, completion notifications, `/agents`), so nested spend stays attributable at any depth on surfaces where the children themselves stay hidden. A nested result that ends `stopped`, `aborted`, or `steered` is labelled as partial, the same guarantee top-level results carry.
 
 `maxSubagentDepth` (default `2`) is the deepest level an agent may run at, counted from the main session (0). An agent can spawn only while its own depth is below it:
 
@@ -965,7 +971,7 @@ Every agent-lifecycle event (`created`, `started`, `completed`, `failed`, `steer
 | `parentAgentId` | Nested agents only: the agent that started this one with its `Agent` tool |
 | `workflowId` | Workflow agents only: the workflow run that started this one |
 
-The agent-lifecycle events fire for **every agent**, including nested agents and workflow agents. To see only the session's own agents, ignore events where `parentAgentId` or `workflowId` is set. Nested and workflow agents appear nowhere else: no completion message, no saved record, no widget row. They report to the model through the agent or workflow that started them.
+The agent-lifecycle events fire for **every agent**, including nested agents and workflow agents. To see only the session's own agents, ignore events where `parentAgentId` or `workflowId` is set. Nested and workflow agents produce no completion message, saved record, or above-editor widget row. The PiDesk panel can display their live records within the owning main session. They report to the model through the agent or workflow that started them.
 
 An agent's `tokens` and `usage` include the spend of every agent below it, so adding them up across a tree counts a nested agent's spend more than once. Add up `ownUsage` instead. Or use `subagents:usage`, the per-message log: it fires once per message for every agent, so adding up `usage.cost.total` gives what this session's subagents spent, each message counted once. `subagents:usage` fires whatever `reportUsage` is set to, which decides only whether the parent session's own totals include the spend.
 
@@ -1247,6 +1253,7 @@ This is useful for creating agents that inherit extension tools but should not h
 docs/                 # Long-form guides (shipped to npm; README links out to them)
   workflows.md        # SubagentWorkflow: writing, editing, saving and re-running scripts
   rpc.md              # Cross-extension integration: pi.events, subagents:rpc:*, manager registry
+  desktop-panel.md    # PiDesk right panel: first-version features, session scope, lifecycle
 skills/
   workflow-authoring/ # SKILL.md: the SubagentWorkflow script reference, pointed at by the tool description
 examples/
@@ -1256,6 +1263,7 @@ test/                 # vitest suite; e2e/ and perf/ subdirectories
 src/
   index.ts            # Extension entry: tool/command registration, /agents menu, rendering
   types.ts            # Type definitions (AgentConfig, AgentRecord, etc.)
+  desktop-panel.ts    # Session-scoped PiDesk ViewSDK registration, updates and actions
 
   # Agent registry
   default-agents.ts   # Embedded default agent configs (general-purpose, Explore, Plan)
@@ -1313,6 +1321,7 @@ src/
     tool-description.ts # Model-facing description carrying the orchestration patterns
   ui/
     agent-widget.ts       # Persistent widget: spinners, activity, status icons, theming
+    desktop-panel-view.ts # PiDesk panel projection: task list, filters, pagination, detail
     fleet-list.ts         # FleetView: navigable agent list below the editor
     agent-tree.ts         # Nested agents laid out under their parent (FleetView, /agents)
     conversation-viewer.ts # Live conversation overlay for viewing agent sessions

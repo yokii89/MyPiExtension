@@ -17,6 +17,7 @@ import { existsSync } from "node:fs";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveSpawnType } from "./agent-types.js";
 import type { AgentRecord, SubagentType } from "./types.js";
+import { getLifetimeTotal } from "./usage.js";
 
 /** `customType` of the session entry a finished top-level agent appends. */
 export const AGENT_RECORD_ENTRY_TYPE = "subagents:record";
@@ -31,6 +32,11 @@ export interface AgentRecordEntryData {
   error?: string;
   startedAt: number;
   completedAt?: number;
+  /** Owning main session; used to keep desktop history out of other sessions and forks. */
+  rootSessionId?: string;
+  toolUses?: number;
+  /** Display tokens for this agent only, excluding descendants and cache reads. */
+  ownTokens?: number;
   /**
    * The agent's persisted pi session, when it has one — what a resume reopens.
    * Absent for an in-memory session (`rememberAgents` off, or
@@ -68,6 +74,9 @@ export function agentRecordEntryData(record: AgentRecord): AgentRecordEntryData 
     error: record.error,
     startedAt: record.startedAt,
     completedAt: record.completedAt,
+    rootSessionId: record.rootSessionId,
+    toolUses: record.toolUses,
+    ownTokens: getLifetimeTotal(record.ownUsage),
     sessionFile: record.sessionFile,
     handle: record.handle,
     alias: record.alias,
@@ -75,7 +84,7 @@ export function agentRecordEntryData(record: AgentRecord): AgentRecordEntryData 
   };
 }
 
-function isAgentRecordEntryData(data: unknown): data is AgentRecordEntryData {
+export function isAgentRecordEntryData(data: unknown): data is AgentRecordEntryData {
   if (typeof data !== "object" || data === null) return false;
   const { id, type, status, startedAt } = data as Record<string, unknown>;
   return typeof id === "string" && typeof type === "string" && typeof status === "string" && typeof startedAt === "number";
