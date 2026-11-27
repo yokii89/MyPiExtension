@@ -313,21 +313,17 @@ export class DesktopConversation {
       const current = this.resolve(id);
       if (generation !== this.generation || loadGeneration !== this.loadGeneration
         || current?.sessionFile !== file || current.rootSessionId !== source.rootSessionId) return;
-      let bytes = 0;
-      let start = snapshot.events.length;
-      while (start > 0 && snapshot.events.length - start < MAX_CACHE_EVENTS) {
-        const next = Buffer.byteLength(JSON.stringify(snapshot.events[start - 1]));
-        if (bytes + next > MAX_CACHE_BYTES && start < snapshot.events.length) break;
-        bytes += next;
-        start--;
-      }
-      const events = snapshot.events.slice(start).map(event => ({
-        ...event, content: clipDesktopUtf8(event.content, 128 * 1024), input: event.input === undefined ? undefined : clipDesktopUtf8(event.input, 128 * 1024),
-      }));
-      const clipped = snapshot.events.slice(start).some(event => Buffer.byteLength(event.content) > 128 * 1024 || Buffer.byteLength(event.input ?? "") > 128 * 1024);
-      this.saved = { ...snapshot, events, notice: [snapshot.notice, start ? `更早的 ${start} 条记录超出缓存上限；可在原会话查看。` : undefined, clipped ? "单条记录超过缓存上限，内容已截断。" : undefined].filter(Boolean).join("\n") || undefined };
+      // Keep the complete selected transcript. Cache limits decide reuse, never visibility.
+      this.saved = snapshot;
       this.cache.delete(cacheKey);
-      this.cache.set(cacheKey, this.saved);
+      let bytes = 0;
+      if (snapshot.events.length <= MAX_CACHE_EVENTS) {
+        for (const event of snapshot.events) {
+          bytes += Buffer.byteLength(JSON.stringify(event));
+          if (bytes > MAX_CACHE_BYTES) break;
+        }
+        if (bytes <= MAX_CACHE_BYTES) this.cache.set(cacheKey, snapshot);
+      }
       while (this.cache.size > 4) this.cache.delete(this.cache.keys().next().value!);
       this.changed();
     }).catch((error: unknown) => {

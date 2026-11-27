@@ -161,6 +161,24 @@ describe("PiDesk workspace projection", () => {
     expectWithinBudget(frame, VIEW_LIMITS);
   });
 
+  it("formats task duration, tool calls, and own tokens compactly", () => {
+    const agent = desktop({
+      id: "stats",
+      startedAt: 1000,
+      completedAt: 480_000,
+      status: "completed",
+      toolUses: 79,
+      ownTokens: 155_477,
+    });
+    const frame = renderDesktopPanel([agent], newDesktopPanelState(), VIEW_LIMITS, 480_000);
+    expect(workspace(frame).agents.find(node => node.id === "stats")?.meta).toEqual([
+      "7 m 59 s",
+      "79 次工具调用",
+      "155.47 K Token",
+    ]);
+    expectWithinBudget(frame, VIEW_LIMITS);
+  });
+
   it("keeps an off-page selection while making every task reachable", () => {
     const agents = Array.from({ length: 111 }, (_, i) => desktop({ id: `a-${i}`, startedAt: i }));
     expectEveryTaskReachable(agents, VIEW_LIMITS);
@@ -230,7 +248,38 @@ describe("PiDesk workspace projection", () => {
     expectWithinBudget(frame, limits);
   });
 
-  it("bounds real Unicode event content and tool input with a truncation notice", () => {
+  it.each([
+    VIEW_LIMITS,
+    { ...VIEW_LIMITS, maxMessageBytes: 8192, maxOptionItems: 5 },
+    { ...VIEW_LIMITS, maxStringBytes: 256, maxOptionItems: 5 },
+  ])("keeps every byte of long messages and tool input reachable through history for %o", limits => {
+    const state = newDesktopPanelState();
+    const history: ViewAgentEvent[] = [
+      { id: "task", kind: "user", content: "开始🙂".repeat(2000) },
+      { id: "tool", kind: "tool", toolName: "read", content: "\u0000\"\\测🙂".repeat(6000), input: "参数🙂\u0001".repeat(6000) },
+      { id: "answer", kind: "assistant", content: "结论🙂".repeat(2000) },
+    ];
+    const collected: ViewAgentEvent[] = [];
+    for (let page = 0; page < 1000; page++) {
+      const frame = renderDesktopPanel([desktop()], state, limits, 1000, { conversation: { events: history } });
+      expectWithinBudget(frame, limits);
+      const root = workspace(frame);
+      collected.unshift(...root.events);
+      expect(root.notice).not.toContain("截断");
+      if (!state.hasEarlier) break;
+      state.eventBefore.set(state.selectedId!, state.firstEventId!);
+      if (page === 999) throw new Error("History pagination did not terminate");
+    }
+    for (const original of history) {
+      const parts = collected.filter(event => event.kind === original.kind);
+      expect(parts.map(event => event.content).join("")).toBe(original.content);
+      expect(parts.map(event => event.input ?? "").join("")).toBe(original.input ?? "");
+    }
+    expect(new Set(collected.map(event => event.id)).size).toBe(collected.length);
+    expect(history[1].content.endsWith("测🙂")).toBe(true);
+  });
+
+  it("bounds real Unicode fragments without losing codepoints", () => {
     const frame = renderDesktopPanel([desktop({ description: "测".repeat(80_000) })], newDesktopPanelState(), VIEW_LIMITS, 1000, {
       conversation: { events: [{ id: "unicode", kind: "tool", content: "测🙂".repeat(80_000), input: "🙂测".repeat(80_000) }] },
     });
@@ -239,19 +288,20 @@ describe("PiDesk workspace projection", () => {
     expect(Buffer.byteLength(event.input!)).toBeLessThanOrEqual(16 * 1024);
     expect(event.content).not.toContain("�");
     expect(event.input).not.toContain("�");
-    expect(workspace(frame).notice).toContain("截断");
+    expect(workspace(frame).notice).toContain("分段");
     expectWithinBudget(frame, VIEW_LIMITS);
   });
 
-  it("counts JSON escaping when clipping a single large event", () => {
+  it("counts JSON escaping when paging fragments of a single large event", () => {
     const limits = { ...VIEW_LIMITS, maxMessageBytes: 8192 };
     const state = newDesktopPanelState();
     const frame = renderDesktopPanel([desktop()], state, limits, 1000, {
       conversation: { events: [{ id: "escaped", kind: "tool", content: "\u0000\"\\测".repeat(20_000), input: "\u0001\"\\".repeat(20_000) }] },
     });
-    expect(workspace(frame).events[0].id).toBe("escaped");
-    expect(workspace(frame).notice).toContain("截断");
-    expect(state.firstEventId).toBe("escaped");
+    expect(workspace(frame).events[0].id).toMatch(/^escaped:part:\d+$/);
+    expect(workspace(frame).notice).toContain("分段");
+    expect(state.firstEventId).toBe(workspace(frame).events[0].id);
+    expect(state.hasEarlier).toBe(true);
     expectWithinBudget(frame, limits);
   });
 

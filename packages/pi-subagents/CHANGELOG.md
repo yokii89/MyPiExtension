@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The local PiDesk View SDK snapshot ships inside the Subagents package.** Standalone installs no longer depend on the repository's `vendor/` directory.
 
 ### Fixed
+- **PiDesk Subagents keeps long conversation text accessible inside the panel.** Long messages and tool input/output use continuation fragments that can be paged through without losing text. Saved conversations retain all loaded records; exceeding the reuse cache budget no longer removes early messages or clips individual entries.
 - **PiDesk can discover Subagents when this monorepo is installed as one package.** A static declaration beside the extension entrypoint keeps Subagents in the sidebar launcher before a session starts and after its tab is closed.
 - **Resuming an agent preserves its original task description.** The continuation prompt still goes to the running session, while saved records, mentions and workflow recovery retain the first prompt for accurate previews.
 - **PiDesk keeps finished nested and workflow agents after reload/resume.** Their terminal snapshots are now saved in the owning main session; when no full conversation exists, the panel shows the retained task, result and error with an availability notice. History never saved by older versions cannot always be recovered.

@@ -35,6 +35,12 @@ const STATUS_LABELS: Record<DesktopAgent["status"], string> = {
 
 type DesktopPanelFrame = ViewUpdatePayload & { root: ViewNode; actions: ViewAction[] };
 
+const TOKEN_FORMAT_OPTIONS = {
+  notation: "compact",
+  maximumFractionDigits: 2,
+  roundingMode: "trunc",
+} as const;
+
 export function isActiveAgent(agent: Pick<DesktopAgent, "status">): boolean {
   return agent.status === "running" || agent.status === "queued";
 }
@@ -49,7 +55,7 @@ function agentState(status: DesktopAgent["status"]): ViewAgentState {
 
 function duration(agent: DesktopAgent, now: number): string {
   const seconds = Math.max(0, Math.floor(((agent.completedAt ?? now) - agent.startedAt) / 1000));
-  return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} m ${seconds % 60} s`;
 }
 
 export interface DesktopPanelContent {
@@ -62,6 +68,19 @@ export function selectDesktopAgent(agents: DesktopAgent[], state: DesktopPanelSt
   if (state.selectedId === SUBAGENTS_MAIN_ID || agents.some(agent => agent.id === state.selectedId)) return;
   state.selectedId = [...agents].sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id)).find(isActiveAgent)?.id ?? SUBAGENTS_MAIN_ID;
   state.confirmStopId = undefined;
+}
+
+function splitDesktopUtf8(value: string, maxBytes: number): string[] {
+  const bytes = Buffer.from(value);
+  if (bytes.length <= maxBytes) return [value];
+  const parts: string[] = [];
+  for (let start = 0; start < bytes.length;) {
+    let end = Math.min(bytes.length, start + maxBytes);
+    while (end < bytes.length && (bytes[end] & 0xc0) === 0x80) end--;
+    parts.push(bytes.subarray(start, end).toString("utf8"));
+    start = end;
+  }
+  return parts;
 }
 
 /** Every node/event and every string is bounded before the SDK receives a frame. */
@@ -110,7 +129,7 @@ export function renderDesktopPanel(
     state: agentState(agent.status), stateLabel: clip(STATUS_LABELS[agent.status] ?? agent.status, 160),
     meta: [
       duration(agent, now), agent.toolUses === undefined ? undefined : `${agent.toolUses} 次工具调用`,
-      agent.ownTokens === undefined ? undefined : `${agent.ownTokens.toLocaleString("en-US")} 自身 Token`,
+      agent.ownTokens === undefined ? undefined : `${agent.ownTokens.toLocaleString("en-US", TOKEN_FORMAT_OPTIONS).replace(/([KMBT])$/, " $1")} Token`,
       agent.workflowId ? `由工作流 ${agent.workflowId} 控制` : undefined,
       agent.parentAgentId ? `由父代理 ${agent.parentAgentId} 控制` : undefined,
     ].filter((value): value is string => value !== undefined).map(value => clip(value, 240)),
@@ -118,19 +137,33 @@ export function renderDesktopPanel(
   const pinned = [main, ...(selected ? [agentNodes.get(selected.id)!] : [])];
   const nodesForPage = (page: ViewAgentNode[]) => [...new Map([main, ...page, ...pinned.slice(1)].map(node => [node.id, node])).values()].map(node => ({ ...node }));
   const snapshot = content.conversation ?? { events: [], notice: "完整会话尚未加载。" };
-  const before = state.eventBefore.get(state.selectedId!);
-  const foundEnd = before ? snapshot.events.findIndex(event => event.id === before) : -1;
-  const end = foundEnd < 0 ? snapshot.events.length : foundEnd;
-  const projectEvent = (event: ViewAgentEvent): ViewAgentEvent => ({
-    ...event, title: event.title === undefined ? undefined : clip(event.title, 240),
-    toolName: event.toolName === undefined ? undefined : clip(event.toolName, 200),
-    content: clip(event.content, 32 * 1024), input: event.input === undefined ? undefined : clip(event.input, 16 * 1024),
+  // Leave room for JSON escaping, two text fields, graph metadata and controls.
+  const partBytes = Math.min(16 * 1024, limits.maxStringBytes, Math.floor(maxBytes / 32));
+  if (partBytes < 4) return diagnostic();
+  const projected = snapshot.events.flatMap((event): ViewAgentEvent[] => {
+    const contents = splitDesktopUtf8(event.content, partBytes);
+    const inputs = event.input === undefined ? [] : splitDesktopUtf8(event.input, partBytes);
+    return Array.from({ length: Math.max(contents.length, inputs.length) }, (_, index) => ({
+      ...event, id: index === 0 ? event.id : `${event.id}:part:${index}`,
+      title: clip(index > 0 ? `${event.title ?? event.toolName ?? "消息"}（续 ${index + 1}）` : event.title ?? "", 240) || undefined,
+      toolName: event.toolName === undefined ? undefined : clip(event.toolName, 200),
+      content: contents[index] ?? "", input: event.input === undefined ? undefined : inputs[index] ?? "",
+    }));
   });
-  // Page planning reserves one event's metadata so the conversation can still make progress.
-  const lastEvent = end > 0 ? projectEvent(snapshot.events[end - 1]) : undefined;
+  const segmented = projected.length > snapshot.events.length;
+  const before = state.eventBefore.get(state.selectedId!);
+  const foundEnd = before ? projected.findIndex(event => event.id === before) : -1;
+  const end = foundEnd < 0 ? projected.length : foundEnd;
+  // Reserve the largest event so graph packing cannot force any text to be discarded.
+  let reservedEvent: ViewAgentEvent | undefined;
+  let reservedBytes = 0;
+  for (const event of projected.slice(0, end)) {
+    const bytes = Buffer.byteLength(JSON.stringify(event));
+    if (bytes > reservedBytes) { reservedEvent = event; reservedBytes = bytes; }
+  }
   const root: ViewAgentWorkspaceNode = {
     type: "agent-workspace", id: SUBAGENTS_WORKSPACE_ID, agents: nodesForPage([]), value: state.selectedId,
-    streamAgentId: state.selectedId, events: lastEvent ? [{ ...lastEvent, content: "", input: lastEvent.input === undefined ? undefined : "" }] : [],
+    streamAgentId: state.selectedId, events: reservedEvent ? [reservedEvent] : [],
     emptyText: clip(snapshot.emptyText ?? "此会话暂无可显示的消息。", 300),
   };
   const controls: ViewAction[] = [];
@@ -151,19 +184,19 @@ export function renderDesktopPanel(
     before ? "正在查看更早记录；使用“返回最新记录”恢复最新窗口。" : undefined,
     snapshot.notice, state.notice,
   ].filter((value): value is string => Boolean(value));
-  const setNotice = (missingParents: boolean, clippedEvents: boolean, start: number, page: number, count: number) => {
+  const setNotice = (missingParents: boolean, start: number, page: number, count: number) => {
     root.notice = clip([
       count > 1 ? `${page + 1} / ${count} 页 · 每页最多 ${pageSize} 个任务，另含所选任务和可容纳的祖先。` : undefined,
       missingParents ? "部分父代理不可用或父链超过图预算；未推断父子关系。" : undefined,
       ...notices,
-      clippedEvents ? "单条消息或工具输入/输出过长，内容已截断；完整内容请在原会话查看。" : undefined,
+      segmented ? "长消息或工具输入/输出已分段显示；可加载更早记录查看前文。" : undefined,
       start > 0 ? "当前仅显示部分记录，可加载更早记录。" : undefined,
     ].filter(Boolean).join("\n"), 2400) || undefined;
     root.loadEarlierActionId = start > 0 ? "subagents:load-earlier" : undefined;
   };
   const mayMissParents = ordered.some(agent => Boolean(agent.parentAgentId));
   // Use worst-case page/notice metadata while packing; never remove a task from its assigned page.
-  setNotice(mayMissParents, Boolean(lastEvent), end > 1 ? end - 1 : 0, Math.max(0, ordered.length - 1), Math.max(1, ordered.length));
+  setNotice(mayMissParents, end > 1 ? end - 1 : 0, Math.max(0, ordered.length - 1), Math.max(1, ordered.length));
   if (pinned.length > graphBudget || !fits(frame)) return diagnostic();
   const pages: ViewAgentNode[][] = [[]];
   for (const node of agentNodes.values()) {
@@ -209,23 +242,13 @@ export function renderDesktopPanel(
   navigation[1].disabled = state.page === pages.length - 1;
   const eventBudget = Math.max(0, Math.min(100, limits.maxOptionItems, limits.maxNodes - root.agents.length - 1));
   let start = Math.max(0, end - eventBudget);
-  const events = snapshot.events.slice(start, end).map(projectEvent);
-  let clippedEvents = events.some((event, index) => event.content !== snapshot.events[start + index].content || event.input !== snapshot.events[start + index].input);
+  const events = projected.slice(start, end);
   root.events = events;
-  setNotice(missingParents, clippedEvents, start, state.page, pages.length);
+  setNotice(missingParents, start, state.page, pages.length);
   while (events.length > 1 && !fits(frame)) {
     events.shift();
     start++;
-    setNotice(missingParents, clippedEvents, start, state.page, pages.length);
-  }
-  if (events.length && !fits(frame)) {
-    const event = events[0];
-    while ((event.content.length || event.input?.length) && !fits(frame)) {
-      event.content = clipDesktopUtf8(event.content, Math.floor(Buffer.byteLength(event.content) / 2));
-      if (event.input) event.input = clipDesktopUtf8(event.input, Math.floor(Buffer.byteLength(event.input) / 2));
-      clippedEvents = true;
-      setNotice(missingParents, clippedEvents, start, state.page, pages.length);
-    }
+    setNotice(missingParents, start, state.page, pages.length);
   }
   if (!fits(frame)) return diagnostic();
   state.visibleIds = retainedIds;

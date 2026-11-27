@@ -118,6 +118,29 @@ describe("desktop conversation projection", () => {
     expect(reader).toHaveBeenLastCalledWith("saved.jsonl", "root");
   });
 
+  it.each([{ count: 4100, repeats: 160 }, { count: 8, repeats: 100_000 }])("retains complete saved history beyond the cache budget for %o", async ({ count, repeats }) => {
+    const events: DesktopConversationSnapshot["events"] = [
+      { id: "history:first", kind: "user", content: "first task" },
+      ...Array.from({ length: count }, (_, index) => ({ id: `history:${index}`, kind: "assistant" as const, content: "测🙂".repeat(repeats) })),
+      { id: "history:last", kind: "tool", content: "完整输出🙂".repeat(30_000), input: "完整参数🙂".repeat(30_000) },
+    ];
+    const reader = vi.fn().mockResolvedValue({ events });
+    const sources: DesktopConversationSource[] = [
+      { id: "child", rootSessionId: "root", sessionFile: "saved.jsonl", active: false },
+      { id: "other", rootSessionId: "root", active: false },
+    ];
+    const conversation = new DesktopConversation(id => sources.find(source => source.id === id), vi.fn(), reader);
+    conversation.select("child");
+    await vi.waitFor(() => expect(conversation.snapshot().events).toHaveLength(events.length));
+    expect(conversation.snapshot().events.map(event => [event.content, event.input])).toEqual(events.map(event => [event.content, event.input]));
+    expect(conversation.snapshot().notice).toBeUndefined();
+    conversation.select("other");
+    conversation.select("child");
+    await vi.waitFor(() => expect(conversation.snapshot().events).toHaveLength(events.length));
+    expect(reader).toHaveBeenCalledTimes(2);
+    conversation.dispose();
+  });
+
   it("invalidates cached history when the same source becomes active again", async () => {
     const reader = vi.fn().mockResolvedValue({ events: [{ id: "history:old", kind: "assistant", content: "old" }] });
     let source: DesktopConversationSource = { id: "child", rootSessionId: "root", sessionFile: "saved.jsonl", active: false };
