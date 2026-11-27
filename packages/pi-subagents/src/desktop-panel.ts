@@ -125,7 +125,6 @@ export class SubagentsDesktopPanel {
         if (!this.isCurrent(binding) || current.sessionManager.getSessionId() !== rootSessionId) return;
         binding.ctx = current;
         if (binding.state.selectedId === SUBAGENTS_MAIN_ID) binding.conversation.accept(event);
-        frames.markDirty();
       };
       binding.unsubscribers.push(
         this.pi.on("message_start", mainEvent), this.pi.on("message_update", mainEvent), this.pi.on("message_end", mainEvent),
@@ -170,11 +169,16 @@ export class SubagentsDesktopPanel {
   private conversationSource(binding: PanelBinding, id: string): DesktopConversationSource | undefined {
     if (!this.isCurrent(binding) || !supportsAgentWorkspace(binding.client)) return undefined;
     if (id === SUBAGENTS_MAIN_ID) return { id, manager: binding.ctx.sessionManager, rootSessionId: binding.rootSessionId, active: !binding.ctx.isIdle() };
-    const agent = sessionDesktopAgents(binding.ctx, this.manager.listAgents(), binding.rootSessionId, this.output).find(candidate => candidate.id === id);
-    if (!agent) return undefined;
+    // Token callbacks resolve one live record; fleet/history projection belongs to the frame scheduler.
     const record = this.manager.getRecord(id);
-    const session = record?.rootSessionId === binding.rootSessionId ? record.session : undefined;
-    return { id, session, sessionFile: agent.sessionFile, prompt: agent.prompt, rootSessionId: binding.rootSessionId, active: isActiveAgent(agent), result: agent.result, error: agent.error };
+    if (record?.rootSessionId === binding.rootSessionId) return {
+      id, session: record.session, sessionFile: record.sessionFile, prompt: record.prompt,
+      rootSessionId: binding.rootSessionId, active: isActiveAgent(record),
+      result: record.result ?? this.output?.(id), error: record.error,
+    };
+    const agent = sessionDesktopAgents(binding.ctx, [], binding.rootSessionId).find(candidate => candidate.id === id);
+    if (!agent) return undefined;
+    return { id, sessionFile: agent.sessionFile, prompt: agent.prompt, rootSessionId: binding.rootSessionId, active: isActiveAgent(agent), result: agent.result, error: agent.error };
   }
 
   private project(binding: PanelBinding) {

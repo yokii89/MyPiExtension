@@ -93,8 +93,7 @@ export function renderDesktopPanel(
     state.firstEventId = undefined;
     state.hasEarlier = false;
     const root = { type: "text" as const, content: clip("Host 协议预算不足，无法显示代理工作区；请提高节点、选项或消息预算后刷新。", 300) };
-    const frame: DesktopPanelFrame = { root, actions: [{ id: "subagents:refresh", label: "刷新", variant: "ghost", kind: "event" }] };
-    if (!fits(frame)) frame.actions = [];
+    const frame: DesktopPanelFrame = { root, actions: [] };
     while (root.content && !fits(frame)) root.content = clipDesktopUtf8(root.content, Math.floor(Buffer.byteLength(root.content) / 2));
     if (!fits(frame)) throw new RangeError("Host budget cannot fit a diagnostic View frame");
     return frame;
@@ -134,18 +133,13 @@ export function renderDesktopPanel(
     streamAgentId: state.selectedId, events: lastEvent ? [{ ...lastEvent, content: "", input: lastEvent.input === undefined ? undefined : "" }] : [],
     emptyText: clip(snapshot.emptyText ?? "此会话暂无可显示的消息。", 300),
   };
-  const controls: ViewAction[] = [{ id: "subagents:refresh", label: "刷新", variant: "ghost", kind: "event" }];
+  const controls: ViewAction[] = [];
   if (before) controls.push({ id: "subagents:latest", label: "返回最新记录", variant: "ghost", kind: "event" });
-  if (state.confirmStopId) controls.push(
-    { id: "subagents:cancel-stop", label: "取消", variant: "ghost", kind: "event" },
-    { id: "subagents:confirm-stop", label: "确认停止", variant: "danger", kind: "event" },
-  );
-  else controls.push({ id: "subagents:stop", label: "停止所选任务", variant: "danger", kind: "event", disabled: !selected || !canStopDesktopAgent(selected) });
   const navigation: ViewAction[] = [
     { id: "subagents:previous", label: "上一页", variant: "ghost", kind: "event", disabled: false },
     { id: "subagents:next", label: "下一页", variant: "ghost", kind: "event", disabled: false },
   ];
-  const frame = { root, actions: ordered.length > 1 ? [controls[0], ...navigation, ...controls.slice(1)] : controls };
+  const frame = { root, actions: ordered.length > 1 ? [...navigation, ...controls] : controls };
   const minimumGraph = pinned.length + Number(ordered.some(agent => agent.id !== state.selectedId));
   const graphBudget = Math.min(150, limits.maxOptionItems, limits.maxNodes - 1 - root.events.length, Math.max(minimumGraph, Math.floor((limits.maxNodes - 1) / 2)));
   const pageSize = Math.max(1, Math.min(50, graphBudget - pinned.length));
@@ -210,7 +204,7 @@ export function renderDesktopPanel(
   }
   const retainedIds = new Set(root.agents.map(node => node.id));
   for (const node of root.agents) if (node.parentId && !retainedIds.has(node.parentId)) node.parentId = undefined;
-  frame.actions = pages.length > 1 ? [controls[0], ...navigation, ...controls.slice(1)] : controls;
+  frame.actions = pages.length > 1 ? [...navigation, ...controls] : controls;
   navigation[0].disabled = state.page === 0;
   navigation[1].disabled = state.page === pages.length - 1;
   const eventBudget = Math.max(0, Math.min(100, limits.maxOptionItems, limits.maxNodes - root.agents.length - 1));
@@ -243,7 +237,7 @@ export function renderDesktopPanel(
 /** Old Hosts never receive an unknown critical node or controls that can stop an agent. */
 export function renderDesktopUpgrade(): ViewUpdatePayload & { root: ViewNode; actions: ViewAction[] } {
   return {
-    root: { type: "text", content: "此 Subagents 工作区需要支持 view-agent-workspace 的 PiDesk。请升级 PiDesk 后刷新；当前版本无法显示代理图和会话流。" },
-    actions: [{ id: "subagents:refresh", label: "刷新", variant: "ghost", kind: "event" }],
+    root: { type: "text", content: "此 Subagents 工作区需要支持 view-agent-workspace 的 PiDesk。请升级 PiDesk 并重新打开会话；当前版本无法显示代理图和会话流。" },
+    actions: [],
   };
 }

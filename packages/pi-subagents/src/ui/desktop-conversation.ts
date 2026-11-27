@@ -12,7 +12,7 @@ import { VIEW_SESSION_OWNER_ENTRY_TYPE, type ViewAgentEvent } from "@pidesk/view
 
 export interface DesktopConversationSource {
   id: string;
-  manager?: Pick<ExtensionContext["sessionManager"], "getBranch">;
+  manager?: Pick<ExtensionContext["sessionManager"], "getBranch" | "getLeafId">;
   session?: AgentSession;
   sessionFile?: string;
   prompt?: string;
@@ -34,8 +34,8 @@ type StreamEvent = Extract<AgentSessionEvent, { type: "message_start" | "message
 interface TransientTool {
   id: string;
   toolName: string;
-  input?: string;
-  content: string;
+  args?: unknown;
+  result?: unknown;
   state: "running" | "completed" | "error";
 }
 
@@ -81,9 +81,12 @@ function messageKey(message: Message): string {
 export class DesktopConversationStream {
   private messages = new Map<string, Message>();
   private tools = new Map<string, TransientTool>();
+  private projections = new WeakMap<Message, { base: string; events: ViewAgentEvent[] }>();
 
   accept(event: StreamEvent): void {
     if (event.type === "message_start" || event.type === "message_update" || event.type === "message_end") {
+      // Streaming snapshots can mutate in place, so identity alone cannot validate this message.
+      this.projections.delete(event.message);
       this.messages.set(messageKey(event.message), event.message);
       if (this.messages.size > 16) this.messages.delete(this.messages.keys().next().value!);
       return;
@@ -92,8 +95,9 @@ export class DesktopConversationStream {
     this.tools.set(event.toolCallId, {
       id: event.toolCallId,
       toolName: event.toolName,
-      input: event.type === "tool_execution_end" ? previous?.input : inputText(event.args),
-      content: event.type === "tool_execution_start" ? "" : toolResultText(event.type === "tool_execution_update" ? event.partialResult : event.result),
+      // Keep only the latest raw update; expensive formatting belongs to the coalesced frame.
+      args: event.type === "tool_execution_end" ? previous?.args : event.args,
+      result: event.type === "tool_execution_start" ? undefined : event.type === "tool_execution_update" ? event.partialResult : event.result,
       state: event.type === "tool_execution_end" ? event.isError ? "error" : "completed" : "running",
     });
     if (this.tools.size > 128) this.tools.delete(this.tools.keys().next().value!);
@@ -103,10 +107,12 @@ export class DesktopConversationStream {
     const messages: Message[] = [];
     const counts = new Map<string, number>();
     const branchCounts = new Map<string, number>();
+    const indices = new Map<string, number>();
     for (const entry of entries) {
       if (entry.type !== "message" || !entry.message || typeof entry.message.role !== "string") continue;
       messages.push(entry.message);
       const key = messageKey(entry.message);
+      indices.set(key, messages.length - 1);
       branchCounts.set(key, (branchCounts.get(key) ?? 0) + 1);
       this.messages.delete(key);
     }
@@ -115,14 +121,14 @@ export class DesktopConversationStream {
       const key = messageKey(message);
       const count = (counts.get(key) ?? 0) + 1;
       counts.set(key, count);
-      if (count > (branchCounts.get(key) ?? 0)) messages.push(message);
+      if (count > (branchCounts.get(key) ?? 0)) {
+        indices.set(key, messages.length);
+        messages.push(message);
+      }
     }
     for (const [key, message] of this.messages) {
-      let index = -1;
-      for (let candidate = 0; candidate < messages.length; candidate++) {
-        if (messageKey(messages[candidate]) === key) index = candidate;
-      }
-      if (index < 0) messages.push(message);
+      const index = indices.get(key);
+      if (index === undefined) messages.push(message);
       else messages[index] = message;
     }
     const events: ViewAgentEvent[] = [];
@@ -133,46 +139,63 @@ export class DesktopConversationStream {
       const ordinal = counts.get(key) ?? 0;
       counts.set(key, ordinal + 1);
       const base = `${id}:${key}:${ordinal}`;
-      const timestamp = typeof message.timestamp === "number" && Number.isFinite(message.timestamp) ? message.timestamp : undefined;
-      if (message.role === "assistant") {
-        if (!Array.isArray(message.content)) continue;
-        for (const [index, block] of message.content.entries()) {
-          if (block.type === "text" || block.type === "thinking") {
-            const content = block.type === "text" ? block.text : block.thinking;
-            if (typeof content === "string" && content) events.push({ id: `${base}:${index}`, kind: block.type === "text" ? "assistant" : "thinking", content, timestamp });
-          } else if (block.type === "toolCall") {
-            const event: ViewAgentEvent = {
-              id: `${id}:tool:${block.id}`, kind: "tool", title: block.name,
-              toolName: block.name, input: inputText(block.arguments), content: "", timestamp,
-              state: message.stopReason === "error" ? "error" : message.stopReason === "aborted" ? "stopped" : "queued",
-            };
-            events.push(event);
-            toolEvents.set(block.id, event);
-          }
+      let projection = this.projections.get(message);
+      if (projection?.base !== base) {
+        projection = { base, events: this.projectMessage(id, base, message) };
+        this.projections.set(message, projection);
+      }
+      if (message.role === "toolResult") this.tools.delete(message.toolCallId);
+      for (const event of projection.events) {
+        if (event.kind !== "tool") { events.push(event); continue; }
+        const existing = toolEvents.get(event.id);
+        if (existing && message.role === "toolResult") Object.assign(existing, { content: event.content, state: event.state });
+        else {
+          // Tool reconciliation and transient overlays must never mutate cached message projections.
+          const tool = { ...event };
+          events.push(tool);
+          toolEvents.set(event.id, tool);
         }
-        if (message.errorMessage) events.push({ id: `${base}:error`, kind: "error", content: message.errorMessage, timestamp });
-      } else if (message.role === "toolResult") {
-        let event = toolEvents.get(message.toolCallId);
-        if (!event) {
-          event = { id: `${id}:tool:${message.toolCallId}`, kind: "tool", toolName: message.toolName, title: message.toolName, content: "", timestamp };
-          events.push(event);
-          toolEvents.set(message.toolCallId, event);
-        }
-        event.content = textContent(message.content);
-        event.state = message.isError ? "error" : "completed";
-        this.tools.delete(message.toolCallId);
-      } else if (message.role === "user") {
-        events.push({ id: `${base}:user`, kind: "user", content: textContent(message.content), timestamp });
-      } else if (message.role === "bashExecution") {
-        events.push({ id: `${base}:bash`, kind: "tool", toolName: "bash", input: message.command, content: message.output, timestamp, state: message.cancelled ? "stopped" : message.exitCode ? "error" : "completed" });
-      } else if (message.role === "custom" && message.display) {
-        events.push({ id: `${base}:custom`, kind: "notice", title: message.customType, content: textContent(message.content), timestamp });
       }
     }
     for (const tool of this.tools.values()) {
-      const existing = toolEvents.get(tool.id);
-      if (existing) Object.assign(existing, { input: tool.input || existing.input, content: tool.content, state: tool.state });
-      else events.push({ id: `${id}:tool:${tool.id}`, kind: "tool", title: tool.toolName, toolName: tool.toolName, input: tool.input, content: tool.content, state: tool.state });
+      const existing = toolEvents.get(`${id}:tool:${tool.id}`);
+      const input = inputText(tool.args);
+      const content = toolResultText(tool.result);
+      if (existing) Object.assign(existing, { input: input || existing.input, content, state: tool.state });
+      else events.push({ id: `${id}:tool:${tool.id}`, kind: "tool", title: tool.toolName, toolName: tool.toolName, input, content, state: tool.state });
+    }
+    return events;
+  }
+
+  private projectMessage(id: string, base: string, message: Message): ViewAgentEvent[] {
+    const events: ViewAgentEvent[] = [];
+    const timestamp = typeof message.timestamp === "number" && Number.isFinite(message.timestamp) ? message.timestamp : undefined;
+    if (message.role === "assistant") {
+      if (!Array.isArray(message.content)) return events;
+      for (const [index, block] of message.content.entries()) {
+        if (block.type === "text" || block.type === "thinking") {
+          const content = block.type === "text" ? block.text : block.thinking;
+          if (typeof content === "string" && content) events.push({ id: `${base}:${index}`, kind: block.type === "text" ? "assistant" : "thinking", content, timestamp });
+        } else if (block.type === "toolCall") {
+          events.push({
+            id: `${id}:tool:${block.id}`, kind: "tool", title: block.name,
+            toolName: block.name, input: inputText(block.arguments), content: "", timestamp,
+            state: message.stopReason === "error" ? "error" : message.stopReason === "aborted" ? "stopped" : "queued",
+          });
+        }
+      }
+      if (message.errorMessage) events.push({ id: `${base}:error`, kind: "error", content: message.errorMessage, timestamp });
+    } else if (message.role === "toolResult") {
+      events.push({
+        id: `${id}:tool:${message.toolCallId}`, kind: "tool", toolName: message.toolName, title: message.toolName,
+        content: textContent(message.content), timestamp, state: message.isError ? "error" : "completed",
+      });
+    } else if (message.role === "user") {
+      events.push({ id: `${base}:user`, kind: "user", content: textContent(message.content), timestamp });
+    } else if (message.role === "bashExecution") {
+      events.push({ id: `${base}:bash`, kind: "tool", toolName: "bash", input: message.command, content: message.output, timestamp, state: message.cancelled ? "stopped" : message.exitCode ? "error" : "completed" });
+    } else if (message.role === "custom" && message.display) {
+      events.push({ id: `${base}:custom`, kind: "notice", title: message.customType, content: textContent(message.content), timestamp });
     }
     return events;
   }
@@ -230,6 +253,16 @@ export class DesktopConversation {
   private cache = new Map<string, DesktopConversationSnapshot>();
   private loadKey?: string;
   private loadGeneration = 0;
+  private revision = 0;
+  private projection?: {
+    manager: NonNullable<DesktopConversationSource["manager"]>;
+    leafId: string | null;
+    messages?: readonly Message[];
+    messageCount: number;
+    lastMessage?: Message;
+    revision: number;
+    snapshot: DesktopConversationSnapshot;
+  };
 
   constructor(
     private readonly resolve: (id: string) => DesktopConversationSource | undefined,
@@ -311,6 +344,7 @@ export class DesktopConversation {
     if (event.type === "message_start" || event.type === "message_update" || event.type === "message_end"
       || event.type === "tool_execution_start" || event.type === "tool_execution_update" || event.type === "tool_execution_end") {
       this.stream.accept(event);
+      this.revision++;
       this.changed();
     }
   }
@@ -321,21 +355,33 @@ export class DesktopConversation {
     let snapshot: DesktopConversationSnapshot;
     try {
       const manager = source.session?.sessionManager ?? source.manager;
-      snapshot = manager ? { events: this.stream.project(source.id, manager.getBranch(), source.session?.messages) }
-        : this.saved ?? { events: [], notice: source.sessionFile ? "正在加载会话记录…" : "完整会话不可用：此任务未保留会话文件，且内存会话已不可用。" };
+      if (manager) {
+        const leafId = manager.getLeafId();
+        const messages = source.session?.messages;
+        const cached = this.projection;
+        if (cached?.manager === manager && cached.leafId === leafId && cached.messages === messages
+          && cached.messageCount === (messages?.length ?? 0) && cached.lastMessage === messages?.at(-1) && cached.revision === this.revision) snapshot = cached.snapshot;
+        else {
+          snapshot = { events: this.stream.project(source.id, manager.getBranch(), messages) };
+          this.projection = { manager, leafId, messages, messageCount: messages?.length ?? 0, lastMessage: messages?.at(-1), revision: this.revision, snapshot };
+        }
+      } else snapshot = this.saved ?? { events: [], notice: source.sessionFile ? "正在加载会话记录…" : "完整会话不可用：此任务未保留会话文件，且内存会话已不可用。" };
     } catch (error) {
       snapshot = { events: [], notice: `无法读取完整会话：${error instanceof Error ? error.message : String(error)}` };
     }
-    const events = snapshot.events.map(event => event.id.startsWith("history:") ? { ...event, id: `${source.id}:${event.id.slice(8)}` } : event);
+    let events = snapshot.events;
+    if (!source.session && !source.manager) events = events.map(event => event.id.startsWith("history:") ? { ...event, id: `${source.id}:${event.id.slice(8)}` } : event);
     if (events.length === 0) {
+      events = [];
       if (source.prompt) events.push({ id: `${source.id}:record:prompt`, kind: "user", title: "原始任务", content: source.prompt });
       if (source.result) events.push({ id: `${source.id}:record:result`, kind: "assistant", title: "已保留的结果", content: source.result });
     }
-    if (source.error && !events.some(event => event.kind === "error" && event.content === source.error)) events.push({ id: `${source.id}:record:error`, kind: "error", content: source.error });
+    if (source.error && !events.some(event => event.kind === "error" && event.content === source.error)) events = [...events, { id: `${source.id}:record:error`, kind: "error", content: source.error }];
     return { ...snapshot, events, emptyText: source.active ? "等待代理输出…" : "此会话暂无可显示的消息。" };
   }
 
   refresh(): void {
+    this.projection = undefined;
     if (this.selected?.sessionFile) this.cache.delete(JSON.stringify([this.selected.rootSessionId, this.selected.sessionFile]));
     this.loadGeneration++;
     this.loadKey = undefined;
@@ -348,6 +394,7 @@ export class DesktopConversation {
   }
 
   private detach(): void {
+    this.projection = undefined;
     this.generation++;
     this.unsubscribe?.();
     this.unsubscribe = undefined;

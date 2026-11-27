@@ -11,9 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **PiDesk Subagents now shows the session graph and conversation stream.** Select the main agent or a child to follow its messages and tool activity; saved transcripts load only when they carry an owner marker matching the current main session. Older Hosts that lack workspace support receive an upgrade prompt.
 
 ### Changed
+- **PiDesk Subagents reuses unchanged conversation projections during concurrent agent updates.** Streaming details reuse historical message projections, partial tool output is formatted once per projected frame, and live callbacks resolve only the selected agent. Main-session text/tool updates no longer schedule child-conversation frames.
+- **PiDesk Subagents reuses the main conversation UI.** Selected agents use the same user, assistant, thinking and tool components; the refresh, stop-selected-task and end-panel footer buttons are removed.
 - **The local PiDesk View SDK snapshot ships inside the Subagents package.** Standalone installs no longer depend on the repository's `vendor/` directory.
 
 ### Fixed
+- **PiDesk can discover Subagents when this monorepo is installed as one package.** A static declaration beside the extension entrypoint keeps Subagents in the sidebar launcher before a session starts and after its tab is closed.
 - **Resuming an agent preserves its original task description.** The continuation prompt still goes to the running session, while saved records, mentions and workflow recovery retain the first prompt for accurate previews.
 - **PiDesk keeps finished nested and workflow agents after reload/resume.** Their terminal snapshots are now saved in the owning main session; when no full conversation exists, the panel shows the retained task, result and error with an availability notice. History never saved by older versions cannot always be recovered.
 - **Tool descriptions handle Windows line endings consistently.** Workflow reference metadata is stripped from CRLF files, and custom Agent templates render the same content as their LF equivalents.

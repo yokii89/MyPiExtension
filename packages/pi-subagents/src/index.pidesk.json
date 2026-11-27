@@ -1,0 +1,13 @@
+{
+  "contributes": {
+    "panels": [
+      {
+        "id": "subagents",
+        "title": "Subagents",
+        "description": "当前主会话的 Agent 关系图与任务会话信息流",
+        "icon": "robot",
+        "activation": "onSessionView"
+      }
+    ]
+  }
+}

@@ -130,11 +130,22 @@ describe("PiDesk workspace projection", () => {
     expect(manifest.dependencies["@pidesk/view-sdk"]).toMatch(/^file:.*pidesk-view-sdk-0\.6\.0\.tgz$/);
   });
 
-  it("shows the main agent and scoped empty state, and disables stop", () => {
+  it("exposes the same static contribution at the monorepo extension entrypoint", () => {
+    const rootUrl = new URL("../../../package.json", import.meta.url);
+    const root = JSON.parse(readFileSync(rootUrl, "utf8"));
+    const entry = "./packages/pi-subagents/src/index.ts";
+    expect(root.pi.extensions).toContain(entry);
+    const sidecar = JSON.parse(readFileSync(new URL(entry.replace(/\.ts$/, ".pidesk.json"), rootUrl), "utf8"));
+    const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    expect(sidecar).toEqual(manifest.pidesk);
+    expect(sidecar.contributes.panels).toContainEqual(expect.objectContaining({ id: SUBAGENTS_PANEL_ID, activation: "onSessionView" }));
+  });
+
+  it("shows the main agent and scoped empty state without footer controls", () => {
     const frame = renderDesktopPanel([], newDesktopPanelState(), VIEW_LIMITS);
     expect(workspace(frame).value).toBe(SUBAGENTS_MAIN_ID);
     expect(JSON.stringify(frame.root)).toContain("当前会话暂无子代理");
-    expect(frame.actions.find(a => a.id === "subagents:stop")?.disabled).toBe(true);
+    expect(frame.actions).toEqual([]);
     expectWithinBudget(frame, VIEW_LIMITS);
   });
 
@@ -270,10 +281,10 @@ describe("PiDesk workspace projection", () => {
     expectWithinBudget(frame, limits);
   });
 
-  it("does not offer top-level stop for nested, workflow, saved, or terminal records", () => {
-    for (const patch of [{ parentAgentId: "parent" }, { workflowId: "wf_a" }, { live: false }, { status: "completed" as const }]) {
+  it("does not offer refresh or stop controls for running, nested, workflow, saved, or terminal records", () => {
+    for (const patch of [{}, { parentAgentId: "parent" }, { workflowId: "wf_a" }, { live: false }, { status: "completed" as const }]) {
       const frame = renderDesktopPanel([desktop(patch)], newDesktopPanelState(), VIEW_LIMITS);
-      expect(frame.actions.find(a => a.id === "subagents:stop")?.disabled).toBe(true);
+      expect(frame.actions).toEqual([]);
     }
   });
 

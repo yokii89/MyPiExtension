@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ExtensionAPI, type ExtensionContext, SessionManager } from "@earendil-works/pi-coding-agent";
+import { type AgentSession, type AgentSessionEvent, type ExtensionAPI, type ExtensionContext, SessionManager } from "@earendil-works/pi-coding-agent";
 import {
   acquireProcessViewClient, disposeProcessViewClient, processViewClientRefCount,
   releaseProcessViewClient, VIEW_HOST_CAPABILITIES, VIEW_LIMITS, VIEW_PROTOCOL_VERSION, VIEW_SESSION_OWNER_ENTRY_TYPE,
@@ -31,7 +31,7 @@ function record(id: string, rootSessionId: string): AgentRecord {
 }
 
 function context(id: string): ExtensionContext {
-  return { sessionManager: { getSessionId: () => id, getSessionName: () => undefined, getBranch: () => [] }, isIdle: () => true } as unknown as ExtensionContext;
+  return { sessionManager: { getSessionId: () => id, getSessionName: () => undefined, getBranch: () => [], getLeafId: () => null }, isIdle: () => true } as unknown as ExtensionContext;
 }
 
 describe("SubagentsDesktopPanel with the real ViewSDK", () => {
@@ -163,6 +163,47 @@ describe("SubagentsDesktopPanel with the real ViewSDK", () => {
     expect(frames.filter(f => f.type === "update").length - before).toBe(1);
   });
 
+  it("keeps selected-child stream callbacks independent of the agent fleet and main history", async () => {
+    records = Array.from({ length: 100 }, (_, i) => record(`child-${i}`, "main-a"));
+    const listeners = new Set<(event: AgentSessionEvent) => void>();
+    records[0].session = {
+      sessionManager: SessionManager.inMemory(), messages: [], state: { streamingMessage: null },
+      subscribe: (listener: (event: AgentSessionEvent) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
+    } as unknown as AgentSession;
+    const current = context("main-a");
+    const getBranch = vi.spyOn(current.sessionManager, "getBranch");
+    const listAgents = vi.spyOn(manager, "listAgents");
+    panel.start(current);
+    await opened();
+    expect(listeners.size).toBe(1);
+    getBranch.mockClear();
+    listAgents.mockClear();
+    for (let i = 0; i < 40; i++) {
+      for (const listener of listeners) listener({ type: "message_start", message: { role: "user", content: `selected-${i}`, timestamp: 1 } });
+    }
+    expect(getBranch).not.toHaveBeenCalled();
+    expect(listAgents).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(JSON.stringify(frames.at(-1))).toContain("selected-39"));
+    records[0].status = "completed";
+    emitter.emit("subagents:completed", { id: records[0].id });
+    expect(listeners.size).toBe(0);
+  });
+
+  it("does not schedule child-conversation frames for unselected main-session messages", async () => {
+    const current = context("main-a");
+    panel.start(current);
+    await opened();
+    const before = frames.filter(frame => frame.type === "update").length;
+    for (let i = 0; i < 40; i++) lifecycle.emit("message_start", {
+      type: "message_start", message: { role: "user", content: `MAIN-${i}`, timestamp: i },
+    }, current);
+    // Wait beyond the SDK's coalescing interval to detect unwanted scheduled frames.
+    await new Promise<void>(resolve => { setTimeout(resolve, 350); });
+    expect(frames.filter(frame => frame.type === "update")).toHaveLength(before);
+    lifecycle.emit("agent_start", { type: "agent_start" }, current);
+    await vi.waitFor(() => expect(frames.filter(frame => frame.type === "update").length).toBeGreaterThan(before));
+  });
+
   it("recomputes snapshots on completion without consuming the model's notification", async () => {
     panel.start(context("main-a"));
     await opened();
@@ -292,7 +333,7 @@ describe("SubagentsDesktopPanel with the real ViewSDK", () => {
     panel.start(context("main-a"));
     const frame = await opened();
     expect(frame.payload.root?.type).toBe("text");
-    expect(frame.payload.actions?.map(action => action.id)).toEqual(["subagents:refresh"]);
+    expect(frame.payload.actions).toEqual([]);
     send(frame.id, { type: "action", actionId: "subagents:stop" });
     send(frame.id, { type: "action", actionId: "subagents:confirm-stop" });
     send(frame.id, { type: "action", actionId: "subagents:refresh" });
