@@ -1,0 +1,13 @@
+{
+	"contributes": {
+		"panels": [
+			{
+				"id": "bash-jobs",
+				"title": "PiBash",
+				"description": "Bash 后台作业、实时输出片段与停止控制",
+				"icon": "terminal-window",
+				"activation": "onSessionView"
+			}
+		]
+	}
+}

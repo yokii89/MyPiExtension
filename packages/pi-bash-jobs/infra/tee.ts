@@ -21,7 +21,7 @@ export interface TeeRingSource {
 
 export interface JobLogTee {
 	/** Subscribes the tee to the job's ring; commits land in `<dir>/<jobId>.log`. */
-	attach(jobId: string, ring: TeeRingSource): void;
+	attach(jobId: string, ring: TeeRingSource, onAvailable?: () => void): void;
 	/** Flush every pending buffer (job settle / session shutdown). */
 	flushAll(): void;
 	/** Stop accepting lines and flush (session shutdown). */
@@ -46,6 +46,7 @@ interface TeeEntry {
 	/** Bytes already on disk (0 when the file does not exist yet). */
 	writtenBytes: number;
 	stopped: boolean;
+	onAvailable?: () => void;
 }
 
 export function createJobLogTee(options: JobLogTeeOptions): JobLogTee {
@@ -87,6 +88,7 @@ export function createJobLogTee(options: JobLogTeeOptions): JobLogTee {
 			ensureDir();
 			appendFileSync(entry.path, text, "utf8");
 			entry.writtenBytes += Buffer.byteLength(text, "utf8");
+			entry.onAvailable?.();
 		} catch {
 			// A failed log write must never take a job down; drop this batch and keep going.
 		}
@@ -112,18 +114,21 @@ export function createJobLogTee(options: JobLogTeeOptions): JobLogTee {
 	};
 
 	return {
-		attach(jobId, ring) {
+		attach(jobId, ring, onAvailable) {
 			if (entries.has(jobId)) return;
 			const path = join(dir, `${jobId}.log`);
+			const writtenBytes = fileSize(path);
 			const entry: TeeEntry = {
 				path,
+				onAvailable,
 				unsubscribe: () => {},
 				buffer: [],
-				writtenBytes: fileSize(path),
+				writtenBytes,
 				stopped: false,
 			};
 			entry.unsubscribe = ring.onCommit((line) => commit(entry, line));
 			entries.set(jobId, entry);
+			if (writtenBytes > 0) onAvailable?.();
 		},
 		flushAll,
 		dispose() {

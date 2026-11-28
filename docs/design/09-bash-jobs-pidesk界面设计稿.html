@@ -1,0 +1,623 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="PiBash 为 PiDesk 设计的后台作业面板。独立 HTML 交互原型，全部为模拟数据。">
+  <title>PiBash · PiDesk 后台作业</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #17181c; --rail: #191a1e; --surface: #1e1f24; --raised: #25262d;
+      --terminal: #191a1f; --hover: #292b33; --border: #34363f; --line: #2b2d35;
+      --text: #e8eaf0; --muted: #a0a5b3; --subtle: #787f90; --accent: #8eafff;
+      --accent-soft: #8eafff0d; --green: #80c9a6; --green-soft: #80c9a610;
+      --amber: #dfbb81; --amber-soft: #dfbb8110; --red: #ec939e; --red-soft: #ec939e0e;
+      --purple: #bea3e7; --selection: #8eafff24; --shadow: 0 20px 70px #0005;
+      --mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg: #f3f4f7; --rail: #eceef2; --surface: #fff; --raised: #f6f7fa;
+      --terminal: #fbfcfe; --hover: #eaeef5; --border: #d8dde7; --line: #e7eaf0;
+      --text: #282e3b; --muted: #616d80; --subtle: #738097; --accent: #3f69be;
+      --accent-soft: #3f69be0b; --green: #277d5a; --green-soft: #277d5a0c;
+      --amber: #96671e; --amber-soft: #96671e0b; --red: #b74459; --red-soft: #b744590b;
+      --purple: #8259af; --selection: #3f69be20; --shadow: 0 20px 70px #21315120;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    ::selection { background: var(--selection); }
+    body { margin: 0; font: 13px/1.6 var(--sans); background: var(--bg); color: var(--text); }
+    button, input { font: inherit; }
+    button { color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    button:disabled { cursor: default; opacity: .45; }
+    button, input { outline-offset: 3px; }
+    :focus-visible { outline: 2px solid var(--accent); }
+    button { transition: background .15s, border-color .15s, color .15s; }
+    button svg, .icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+    .defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+    .mono { font-family: var(--mono); }
+    .muted { color: var(--muted); }
+    .app { min-height: 640px; height: 100dvh; display: grid; grid-template-columns: 64px minmax(0, 1fr); }
+    .rail { display: flex; align-items: center; flex-direction: column; border-right: 1px solid var(--line); background: var(--rail); padding: 19px 10px 15px; }
+    .brand { display: grid; place-items: center; width: 35px; height: 35px; color: var(--text); }
+    .brand svg { width: 27px; height: 27px; stroke-width: 1.8; }
+    .rail-divider { margin: 22px 0 17px; width: 22px; height: 1px; background: var(--border); }
+    .rail-active { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--border); background: var(--raised); border-radius: 10px; color: var(--accent); }
+    .rail-active svg { width: 19px; height: 19px; }
+    .rail-caption { margin-top: 5px; font-size: 9px; color: var(--muted); }
+    .rail-bottom { margin-top: auto; color: var(--subtle); writing-mode: vertical-rl; font: 10px var(--mono); letter-spacing: 1px; }
+    .workspace { display: flex; min-width: 0; min-height: 0; flex-direction: column; }
+    .topbar { height: 57px; display: flex; align-items: center; justify-content: space-between; flex: none; gap: 14px; padding: 0 30px; border-bottom: 1px solid var(--line); }
+    .breadcrumbs { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; min-width: 0; }
+    .breadcrumbs .icon { width: 14px; height: 14px; color: var(--subtle); }
+    .breadcrumbs .slash { color: var(--subtle); }
+    .breadcrumbs strong { color: var(--text); font-weight: 500; }
+    .top-tools { display: flex; align-items: center; gap: 8px; }
+    .prototype { font-size: 10px; color: var(--subtle); margin-right: 7px; white-space: nowrap; }
+    .prototype::before { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--amber); margin-right: 7px; vertical-align: 1px; }
+    .icon-button { border: 1px solid transparent; background: transparent; border-radius: 6px; width: 30px; height: 30px; display: inline-flex; justify-content: center; align-items: center; color: var(--muted); }
+    .icon-button:hover { background: var(--hover); color: var(--text); }
+    .content { padding: 28px 30px 0; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .heading { display: flex; justify-content: space-between; align-items: center; gap: 22px; margin-bottom: 24px; }
+    .eyebrow { color: var(--subtle); font: 10px var(--mono); letter-spacing: 1.6px; margin-bottom: 7px; }
+    h1 { font-size: 27px; line-height: 1.35; font-weight: 600; letter-spacing: -.8px; margin: 0; }
+    .heading-description { margin: 7px 0 0; color: var(--muted); font-size: 12px; }
+    .overview { display: flex; align-items: center; gap: 26px; padding-right: 2px; }
+    .overview-item { display: flex; flex-direction: column; gap: 4px; min-width: 58px; }
+    .overview-number { font: 25px/1.2 var(--mono); letter-spacing: -1px; }
+    .overview-label { display: flex; gap: 6px; align-items: center; color: var(--subtle); font-size: 10px; }
+    .overview-divider { width: 1px; height: 34px; background: var(--border); }
+    .dot { width: 6px; height: 6px; background: currentColor; border-radius: 50%; display: inline-block; flex: none; }
+    .blue { color: var(--accent); } .green { color: var(--green); } .amber { color: var(--amber); } .red { color: var(--red); }
+    .panel { display: grid; grid-template-columns: 306px minmax(0, 1fr); flex: 1; min-height: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
+    .jobs-pane { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
+    .jobs-header { padding: 17px 17px 13px; border-bottom: 1px solid var(--line); }
+    .section-label { display: flex; align-items: center; gap: 8px; margin-bottom: 13px; font-size: 12px; font-weight: 550; }
+    .section-label .icon { color: var(--muted); width: 15px; height: 15px; }
+    .count-badge { margin-left: auto; font: 10px var(--mono); color: var(--subtle); }
+    .search-box { display: flex; align-items: center; gap: 7px; border: 1px solid var(--border); background: var(--terminal); border-radius: 6px; height: 34px; padding: 0 9px; }
+    .search-box:focus-within { border-color: var(--accent); }
+    .search-box .icon { width: 14px; height: 14px; color: var(--subtle); }
+    .search-box input { min-width: 0; width: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 11px; }
+    input::placeholder { color: var(--subtle); opacity: 1; }
+    kbd { font: 9px var(--mono); border: 1px solid var(--border); border-radius: 3px; color: var(--subtle); padding: 1px 4px; white-space: nowrap; }
+    .filters { display: flex; gap: 3px; padding-top: 13px; }
+    .filter { border: 0; background: transparent; color: var(--subtle); font-size: 11px; border-radius: 5px; padding: 4px 9px; white-space: nowrap; }
+    .filter:hover { background: var(--hover); }
+    .filter[aria-pressed="true"] { background: var(--raised); color: var(--text); }
+    .filter span { font: 9px var(--mono); margin-left: 5px; color: var(--subtle); }
+    .job-list { flex: 1; min-height: 0; overflow-y: auto; padding: 7px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+    .job { width: 100%; display: block; position: relative; text-align: left; border: 1px solid transparent; background: transparent; border-radius: 7px; padding: 14px 12px 13px; margin-bottom: 4px; }
+    .job:hover { background: var(--raised); }
+    .job[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--border); }
+    .job[aria-pressed="true"]::before { content: ""; width: 2px; background: var(--accent); position: absolute; left: -1px; top: 18px; bottom: 18px; border-radius: 2px; }
+    .job-first { display: flex; gap: 8px; align-items: center; margin-bottom: 7px; }
+    .state-icon { display: inline-flex; flex: none; color: var(--state-color); }
+    .state-icon svg { width: 14px; height: 14px; }
+    [data-state="running"] { --state-color: var(--accent); }
+    [data-state="success"] { --state-color: var(--green); }
+    [data-state="failed"] { --state-color: var(--red); }
+    [data-state="killed"] { --state-color: var(--amber); }
+    [data-state="orphaned"] { --state-color: var(--subtle); }
+    .job-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; font-weight: 500; }
+    .job-id { margin-left: auto; color: var(--subtle); font: 9px var(--mono); white-space: nowrap; }
+    .job-command { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 10px/1.8 var(--mono); color: var(--muted); margin-left: 22px; }
+    .job-meta { display: flex; align-items: center; gap: 7px; margin: 10px 0 0 22px; font-size: 10px; color: var(--subtle); }
+    .job-meta .state-word { color: var(--state-color); }
+    .job-meta .duration { margin-left: auto; font: 10px var(--mono); }
+    .mode-tag { border: 1px solid var(--border); color: var(--subtle); border-radius: 4px; padding: 0 4px; font: 9px/1.6 var(--mono); }
+    .jobs-footer { padding: 13px 16px; border-top: 1px solid var(--line); color: var(--subtle); font-size: 10px; display: flex; gap: 7px; align-items: center; }
+    .jobs-footer .icon { width: 12px; height: 12px; }
+    .detail-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+    .detail-header { padding: 22px 24px 18px; flex: none; }
+    .detail-title-row { display: flex; align-items: flex-start; gap: 11px; }
+    .terminal-mark { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); color: var(--accent); flex: none; }
+    .terminal-mark .icon { width: 19px; height: 19px; }
+    .title-block { min-width: 0; flex: 1; }
+    .detail-title { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
+    h2 { font-size: 16px; font-weight: 550; letter-spacing: -.3px; line-height: 1.6; margin: 0; }
+    .status-pill { display: inline-flex; align-items: center; gap: 5px; color: var(--state-color); font-size: 9px; border: 1px solid var(--border); padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
+    .status-pill .icon { width: 11px; height: 11px; }
+    .detail-subtitle { font-size: 10px; color: var(--subtle); display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 3px; }
+    .detail-subtitle .mono { color: var(--muted); }
+    .detail-subtitle .separator { color: var(--border); }
+    .button { display: inline-flex; justify-content: center; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: transparent; font-size: 11px; white-space: nowrap; line-height: 1.5; }
+    .button:hover { background: var(--hover); }
+    .button .icon { width: 12px; height: 12px; }
+    .button.danger { color: var(--red); }
+    .button.danger:hover { background: var(--red-soft); border-color: var(--red); }
+    .button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
+    .command-bar { display: flex; gap: 10px; align-items: center; margin-top: 19px; border: 1px solid var(--line); background: var(--terminal); border-radius: 6px; padding: 7px 8px 7px 12px; }
+    .prompt-sign { color: var(--green); font: 12px var(--mono); }
+    .command-text { flex: 1; min-width: 0; overflow-wrap: anywhere; font: 11px/1.9 var(--mono); color: var(--text); }
+    .command-bar .icon-button { width: 25px; height: 25px; flex: none; }
+    .command-bar .icon-button svg { width: 13px; height: 13px; }
+    .metrics { display: grid; grid-template-columns: 1fr 1fr 1.15fr .7fr; gap: 16px; margin-top: 19px; }
+    .metric-label { color: var(--subtle); font-size: 10px; margin-bottom: 4px; }
+    .metric-value { color: var(--muted); font: 12px/1.7 var(--mono); }
+    .metric-value.idle { color: var(--amber); }
+    .detail-tabs-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--border); padding: 0 23px; min-height: 43px; flex: none; }
+    .detail-tabs { display: flex; gap: 23px; align-self: stretch; }
+    .detail-tab { padding: 0; border: 0; background: transparent; position: relative; color: var(--subtle); font-size: 11px; display: flex; align-items: center; gap: 6px; }
+    .detail-tab .icon { width: 13px; height: 13px; }
+    .detail-tab[aria-selected="true"] { color: var(--text); }
+    .detail-tab[aria-selected="true"]::after { content: ""; position: absolute; bottom: -1px; left: 0; right: 0; height: 2px; background: var(--accent); }
+    .log-tools { display: flex; gap: 5px; align-items: center; }
+    .log-tools .icon-button { width: 26px; height: 26px; }
+    .log-tools .icon-button svg { width: 13px; height: 13px; }
+    .log-tools [aria-pressed="true"] { background: var(--hover); color: var(--accent); }
+    .log-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 23px; flex: none; background: var(--terminal); }
+    .log-search { display: flex; gap: 7px; align-items: center; min-width: 0; width: min(310px, 65%); }
+    .log-search .icon { color: var(--subtle); width: 13px; height: 13px; }
+    .log-search input { flex: 1; width: 40px; min-width: 0; padding: 3px 0; outline: 0; border: 0; border-bottom: 1px solid transparent; background: transparent; color: var(--text); font-size: 10px; }
+    .log-search input:focus { border-bottom-color: var(--accent); }
+    .match-count { font: 9px var(--mono); color: var(--subtle); white-space: nowrap; }
+    .follow-button { display: flex; align-items: center; gap: 6px; border: 0; background: transparent; color: var(--subtle); font-size: 10px; padding: 3px 0 3px 6px; white-space: nowrap; }
+    .follow-button svg { width: 12px; height: 12px; }
+    .follow-button[aria-pressed="true"] { color: var(--accent); }
+    .log-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--terminal); position: relative; }
+    .notice { display: flex; align-items: flex-start; gap: 7px; margin: 1px 23px 9px; color: var(--muted); padding: 8px 10px; background: var(--raised); border: 1px solid var(--line); border-radius: 5px; font-size: 10px; line-height: 1.7; flex: none; }
+    .notice .icon { width: 12px; height: 12px; margin-top: 2px; color: var(--amber); }
+    .notice.error { color: var(--red); background: var(--red-soft); }
+    .notice.error .icon { color: var(--red); }
+    .log-scroll { flex: 1; min-height: 0; overflow: auto; padding: 7px 0 23px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; overscroll-behavior: contain; }
+    .log-line { display: flex; min-width: max-content; min-height: 26px; font: 12px/26px var(--mono); padding-right: 25px; }
+    .log-line:hover { background: var(--accent-soft); }
+    .line-number { width: 57px; flex: none; text-align: right; padding-right: 19px; color: var(--subtle); opacity: .65; font-size: 9px; user-select: none; }
+    .line-content { color: var(--muted); white-space: pre; tab-size: 2; }
+    .log-scroll.wrap .log-line { min-width: 0; }
+    .log-scroll.wrap .line-content { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+    .line-content .text-green { color: var(--green); } .line-content .text-blue { color: var(--accent); }
+    .line-content .text-red { color: var(--red); } .line-content .text-amber { color: var(--amber); }
+    .line-content .text-purple { color: var(--purple); } .line-content .text-bright { color: var(--text); }
+    mark { color: var(--text); background: var(--selection); border-radius: 2px; padding: 1px 0; }
+    .tail-divider { margin: 17px 24px 10px 57px; display: flex; align-items: center; gap: 9px; color: var(--subtle); font-size: 9px; }
+    .tail-divider::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--state-color); }
+    .tail-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+    .new-lines { position: absolute; right: 22px; bottom: 13px; background: var(--raised); box-shadow: 0 3px 15px #0002; color: var(--accent); font-size: 10px; border: 1px solid var(--border); border-radius: 6px; padding: 7px 11px; display: flex; align-items: center; gap: 7px; }
+    .new-lines svg { width: 12px; height: 12px; }
+    .log-status { display: flex; align-items: center; gap: 7px; padding: 10px 23px; border-top: 1px solid var(--line); font-size: 9px; color: var(--subtle); flex: none; }
+    .status-live { display: flex; gap: 6px; align-items: center; color: var(--muted); }
+    .status-live .dot { width: 5px; height: 5px; color: var(--green); }
+    .status-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+    .status-right .icon { width: 10px; height: 10px; vertical-align: -1px; }
+    .details-panel { flex: 1; min-height: 0; overflow-y: auto; padding: 24px; background: var(--terminal); scrollbar-width: thin; }
+    .details-section { max-width: 840px; margin-bottom: 27px; }
+    .details-section h3 { font-size: 12px; font-weight: 550; margin: 0 0 14px; }
+    .detail-grid { margin: 0; display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); }
+    .detail-grid > div { border-bottom: 1px solid var(--line); min-width: 0; padding: 11px 10px 11px 0; }
+    .detail-grid dt { font-size: 10px; color: var(--subtle); margin-bottom: 4px; }
+    .detail-grid dd { font: 11px/1.8 var(--mono); margin: 0; overflow-wrap: anywhere; color: var(--muted); }
+    .details-note { color: var(--muted); font-size: 11px; line-height: 1.9; margin: 0; border-left: 2px solid var(--border); padding-left: 13px; }
+    .details-note code { color: var(--accent); font: 10px var(--mono); }
+    .lifecycle { list-style: none; padding: 0; margin: 0; }
+    .lifecycle li { position: relative; display: flex; justify-content: space-between; gap: 14px; padding: 0 0 18px 18px; color: var(--muted); font-size: 11px; }
+    .lifecycle li::before { content: ""; position: absolute; top: 6px; left: 0; width: 5px; height: 5px; background: var(--subtle); border-radius: 50%; }
+    .lifecycle li::after { content: ""; position: absolute; left: 2px; top: 15px; bottom: 2px; width: 1px; background: var(--border); }
+    .lifecycle li:last-child::after { display: none; }
+    .lifecycle time { font: 10px/1.8 var(--mono); color: var(--subtle); white-space: nowrap; }
+    .empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; color: var(--subtle); padding: 55px 20px; font-size: 11px; }
+    .empty-state .icon { width: 25px; height: 25px; margin-bottom: 5px; }
+    .empty-state strong { font-size: 13px; font-weight: 500; color: var(--muted); }
+    .detail-empty { flex: 1; }
+    .prototype-footer { display: flex; justify-content: space-between; align-items: center; min-height: 42px; gap: 10px; color: var(--subtle); font-size: 10px; flex: none; }
+    .demo-controls { display: flex; align-items: center; gap: 13px; }
+    .text-button { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--muted); font-size: 10px; padding: 4px 0; }
+    .text-button:hover { color: var(--accent); }
+    .text-button svg { width: 11px; height: 11px; }
+    .pulse { animation: pulse 2.2s ease-in-out infinite; }
+    .spinner { animation: spin 2.5s linear infinite; }
+    dialog { width: min(420px, calc(100vw - 36px)); padding: 24px; color: var(--text); border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+    dialog::backdrop { background: #080b1266; backdrop-filter: blur(3px); }
+    .dialog-icon { display: grid; place-items: center; width: 35px; height: 35px; color: var(--red); background: var(--red-soft); border-radius: 8px; margin-bottom: 14px; }
+    dialog h2 { font-size: 16px; }
+    dialog p { margin: 10px 0; font-size: 12px; color: var(--muted); line-height: 1.9; }
+    .dialog-command { background: var(--terminal); border: 1px solid var(--line); border-radius: 6px; padding: 10px; font: 10px/1.8 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 21px; }
+    .dialog-actions .danger { background: var(--red); color: var(--bg); border-color: var(--red); font-weight: 600; }
+    .dialog-actions .danger:hover { background: var(--red); color: var(--bg); filter: brightness(1.08); }
+    .toast { position: fixed; bottom: 58px; left: 50%; z-index: 20; transform: translateX(-50%); padding: 9px 15px; background: var(--raised); border: 1px solid var(--border); border-radius: 7px; box-shadow: var(--shadow); color: var(--text); font-size: 11px; max-width: calc(100vw - 30px); }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes pulse { 50% { opacity: .4; } }
+    @media (min-width: 1650px) { .content { padding: 34px 42px 0; } .topbar { padding: 0 42px; } .panel { grid-template-columns: 335px minmax(0, 1fr); } .detail-header { padding: 25px 30px 22px; } .log-line { line-height: 27px; min-height: 27px; font-size: 12px; } }
+    @media (max-width: 1100px) { .content { padding: 23px 21px 0; } .topbar { padding: 0 21px; } .panel { grid-template-columns: 270px minmax(0, 1fr); } .detail-header { padding: 20px 18px 16px; } .detail-tabs-row { padding: 0 18px; } .log-toolbar { padding-left: 18px; padding-right: 18px; } .metrics { gap: 10px; } .overview { gap: 18px; } }
+    @media (max-width: 840px) { .app { grid-template-columns: minmax(0, 1fr); } .rail { display: none; } .panel { grid-template-columns: 235px minmax(0, 1fr); } .content { padding: 19px 16px 0; } .heading { margin-bottom: 19px; } h1 { font-size: 24px; } .overview-item { min-width: 48px; } .overview-number { font-size: 21px; } .overview { gap: 13px; } .overview-divider { height: 29px; } .metrics { grid-template-columns: 1fr 1fr; row-gap: 11px; } .terminal-mark { display: none; } .detail-tabs { gap: 16px; } .detail-title h2 { font-size: 14px; } .job { padding-left: 10px; padding-right: 10px; } .prototype-footer { font-size: 9px; } .prototype-footer > span { max-width: 300px; } }
+    @media (max-width: 620px) { .app { height: auto; min-height: 100dvh; } .topbar { height: 49px; padding: 0 16px; } .breadcrumbs { gap: 7px; font-size: 11px; } .breadcrumbs > .icon, .breadcrumbs .project, .breadcrumbs .project-slash { display: none; } .prototype { font-size: 9px; margin-right: 0; } .top-tools { gap: 3px; } .content { padding: 21px 12px 0; } .heading { align-items: flex-end; gap: 8px; } .heading-description { max-width: 210px; font-size: 11px; } .eyebrow { font-size: 9px; } .overview { gap: 11px; } .overview-divider, .overview-item:last-child { display: none; } .overview-item { min-width: 33px; } .overview-number { font-size: 23px; } .overview-label { font-size: 9px; gap: 4px; } .panel { grid-template-columns: minmax(0, 1fr); flex: none; } .jobs-pane { border-right: 0; border-bottom: 1px solid var(--border); } .jobs-header { padding: 13px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 12px; } .section-label { margin: 0; grid-column: 1; align-self: center; } .search-box { grid-column: 1 / -1; grid-row: 2; } .search-box kbd { display: none; } .filters { grid-column: 2; grid-row: 1; padding: 0; gap: 0; } .filter { padding: 4px 7px; font-size: 10px; } .count-badge { display: none; } .job-list { display: flex; gap: 7px; padding: 8px; max-height: 160px; overflow-x: auto; flex: none; } .job { flex: 0 0 238px; margin: 0; padding: 11px 12px; } .job[aria-pressed="true"]::before { top: 13px; bottom: 13px; } .jobs-footer { display: none; } .detail-pane { min-height: 650px; height: 76dvh; } .detail-header { padding: 18px 15px 15px; } .detail-title h2 { font-size: 15px; } .command-text { font-size: 10px; } .metrics { grid-template-columns: 1fr 1fr; margin-top: 14px; } .detail-tabs-row { padding: 0 15px; } .log-toolbar { padding: 10px 15px; } .line-number { width: 41px; padding-right: 12px; } .log-line { font-size: 10px; min-height: 24px; line-height: 24px; } .notice { margin-left: 14px; margin-right: 14px; } .tail-divider { margin-left: 41px; } .log-status { padding-left: 15px; padding-right: 15px; } .status-right { gap: 8px; } .status-right .read-only { display: none; } .prototype-footer { align-items: flex-start; padding: 12px 2px 17px; gap: 14px; } .prototype-footer > span { max-width: 185px; } .demo-controls { gap: 11px; flex: none; } .details-panel { padding: 19px 15px; } .detail-grid { grid-template-columns: 1fr; } .toast { bottom: 22px; } }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+  </style>
+</head>
+<body>
+  <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+    <symbol id="i-pi" viewBox="0 0 24 24"><path d="M4 7h16M8 7v12M17 7v10c0 2 1 2 3 2"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v11H3Z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></symbol>
+    <symbol id="i-running" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" opacity=".3"/><path d="M12 4a8 8 0 0 1 8 8"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m6 12 4 4 8-8"/></symbol>
+    <symbol id="i-failed" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m9 9 6 6m0-6-6 6"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+    <symbol id="i-orphaned" viewBox="0 0 24 24"><path d="m9 15-2 2a4 4 0 0 1-5-6l4-4a4 4 0 0 1 5 0m2 2 2-2a4 4 0 0 1 6 5l-4 4a4 4 0 0 1-5 0M4 3l17 18"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 5V3H4v13h2"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.1"/></symbol>
+    <symbol id="i-lines" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></symbol>
+    <symbol id="i-wrap" viewBox="0 0 24 24"><path d="M4 6h16M4 11h12a4 4 0 0 1 0 8h-4m2-3-3 3 3 3M4 17h3"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v14m-5-5 5 5 5-5M5 21h14"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7Z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14a9 9 0 0 1-10-11 9 9 0 1 0 10 11Z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  </defs></svg>
+
+  <div class="app">
+    <aside class="rail" aria-label="PiDesk 应用标识">
+      <div class="brand" title="PiDesk"><svg class="icon" aria-hidden="true"><use href="#i-pi"/></svg></div>
+      <div class="rail-divider"></div>
+      <div class="rail-active" aria-label="当前界面：Bash 作业"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg></div>
+      <span class="rail-caption">Bash</span>
+      <span class="rail-bottom">PiDesk / extensions</span>
+    </aside>
+    <main class="workspace">
+      <header class="topbar">
+        <nav class="breadcrumbs" aria-label="当前位置">
+          <svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>
+          <span class="project">MyPiExtension</span><span class="slash project-slash">/</span>
+          <span>扩展视图</span><span class="slash">/</span><strong>PiBash</strong>
+        </nav>
+        <div class="top-tools"><span class="prototype">HTML 原型 · 模拟数据</span><button class="icon-button" id="theme-toggle" title="切换为浅色主题" aria-label="切换为浅色主题"><svg aria-hidden="true"><use href="#i-sun"/></svg></button></div>
+      </header>
+      <div class="content">
+        <section class="heading" aria-labelledby="page-title">
+          <div><div class="eyebrow">BASH JOBS</div><h1 id="page-title">后台作业</h1><p class="heading-description">查看命令状态、跟随输出与收集执行结果。</p></div>
+          <div class="overview" aria-label="当前会话作业统计">
+            <div class="overview-item"><span class="overview-number" id="running-count">3</span><span class="overview-label"><i class="dot blue"></i>运行中</span></div>
+            <div class="overview-divider"></div>
+            <div class="overview-item"><span class="overview-number" id="ended-count">2</span><span class="overview-label"><i class="dot green"></i>已结束</span></div>
+            <div class="overview-divider"></div>
+            <div class="overview-item"><span class="overview-number" id="orphaned-count">1</span><span class="overview-label"><i class="dot"></i>待确认</span></div>
+          </div>
+        </section>
+        <section class="panel" aria-label="Bash 作业工作区">
+          <aside class="jobs-pane" aria-label="作业列表">
+            <div class="jobs-header">
+              <div class="section-label"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg>当前会话<span class="count-badge" id="total-label">6 个作业</span></div>
+              <label class="search-box"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="job-search" type="search" placeholder="搜索名称、命令或 ID…" aria-label="搜索作业" autocomplete="off"><kbd>Ctrl K</kbd></label>
+              <div class="filters" role="group" aria-label="按作业状态筛选">
+                <button class="filter" data-filter="all" aria-pressed="true">全部<span id="filter-all">6</span></button>
+                <button class="filter" data-filter="running" aria-pressed="false">运行中<span id="filter-running">3</span></button>
+                <button class="filter" data-filter="ended" aria-pressed="false">已结束<span id="filter-ended">2</span></button>
+              </div>
+            </div>
+            <div class="job-list" id="job-list"></div>
+            <div class="jobs-footer"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>静默表示暂无输出，作业可能仍在运行。</div>
+          </aside>
+          <section class="detail-pane" id="detail-pane" aria-label="所选作业详情">
+            <div class="detail-header" id="detail-header">
+              <div class="detail-title-row">
+                <div class="terminal-mark"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg></div>
+                <div class="title-block"><div class="detail-title"><h2 id="detail-title"></h2><span class="status-pill" id="detail-state"></span></div><div class="detail-subtitle" id="detail-subtitle"></div></div>
+                <button class="button danger" id="stop-button"><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg>停止作业</button>
+              </div>
+              <div class="command-bar"><span class="prompt-sign">$</span><code class="command-text" id="command"></code><button class="icon-button" id="copy-command" title="复制命令" aria-label="复制命令"><svg aria-hidden="true"><use href="#i-copy"/></svg></button></div>
+              <div class="metrics">
+                <div><div class="metric-label" id="duration-label">已运行</div><div class="metric-value" id="duration-value"></div></div>
+                <div><div class="metric-label">最近输出</div><div class="metric-value" id="idle-value"></div></div>
+                <div><div class="metric-label">已保留输出</div><div class="metric-value" id="output-value"></div></div>
+                <div><div class="metric-label">退出码</div><div class="metric-value" id="exit-value"></div></div>
+              </div>
+            </div>
+            <div class="detail-tabs-row" id="detail-tabs-row">
+              <div class="detail-tabs" role="tablist" aria-label="作业视图">
+                <button class="detail-tab" id="tab-output" role="tab" aria-controls="output-panel" aria-selected="true" tabindex="0" data-tab="output"><svg class="icon" aria-hidden="true"><use href="#i-lines"/></svg>输出日志</button>
+                <button class="detail-tab" id="tab-details" role="tab" aria-controls="details-panel" aria-selected="false" tabindex="-1" data-tab="details"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>作业详情</button>
+              </div>
+              <div class="log-tools" id="log-tools">
+                <button class="icon-button" id="wrap-toggle" aria-label="自动换行" aria-pressed="true" title="自动换行"><svg aria-hidden="true"><use href="#i-wrap"/></svg></button>
+                <button class="icon-button" id="copy-log" aria-label="复制保留的日志" title="复制保留的日志"><svg aria-hidden="true"><use href="#i-copy"/></svg></button>
+                <button class="icon-button" id="export-log" aria-label="导出保留的日志" title="导出保留的日志"><svg aria-hidden="true"><use href="#i-download"/></svg></button>
+              </div>
+            </div>
+            <div class="log-panel" id="output-panel" role="tabpanel" aria-labelledby="tab-output">
+              <div class="log-toolbar"><label class="log-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="log-search" type="search" placeholder="筛选日志内容…" aria-label="筛选当前作业日志" autocomplete="off"><span class="match-count" id="match-count"></span></label><button class="follow-button" id="follow-toggle" aria-pressed="true" title="仅控制阅读位置，不会暂停作业"><svg aria-hidden="true"><use href="#i-down"/></svg><span>跟随输出</span></button></div>
+              <div class="notice" id="log-notice" hidden></div>
+              <div class="log-scroll wrap" id="log-scroll" tabindex="0" aria-label="作业日志，只读"></div>
+              <button class="new-lines" id="new-lines" hidden><span></span><svg aria-hidden="true"><use href="#i-down"/></svg></button>
+            </div>
+            <section class="details-panel" id="details-panel" role="tabpanel" aria-labelledby="tab-details" hidden></section>
+            <footer class="log-status" id="log-status"><span class="status-live" id="stream-status"></span><span id="tail-status"></span><span class="status-right"><span class="read-only"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg> 只读输出</span><span class="mono" id="cursor-label"></span></span></footer>
+            <div class="empty-state detail-empty" id="detail-empty" hidden><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><strong>没有匹配的作业</strong><span>尝试其他关键词或切回「全部」。</span></div>
+          </section>
+        </section>
+        <footer class="prototype-footer"><span>PiBash × PiDesk · 交互设计稿 01 · 所有操作仅影响演示数据</span><div class="demo-controls"><button class="text-button" id="demo-toggle" aria-pressed="true" title="切换模拟日志生成"><svg aria-hidden="true"><use href="#i-pause"/></svg><span>暂停演示流</span></button><button class="text-button" id="reset-demo"><svg aria-hidden="true"><use href="#i-refresh"/></svg>重置演示</button></div></footer>
+      </div>
+    </main>
+  </div>
+  <dialog id="stop-dialog" aria-labelledby="stop-dialog-title" aria-describedby="stop-dialog-description">
+    <div class="dialog-icon"><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg></div>
+    <h2 id="stop-dialog-title">停止这个作业？</h2>
+    <p id="stop-dialog-description">此操作会终止作业及其子进程。已经保留的日志仍可查看。</p>
+    <div class="dialog-command" id="stop-dialog-command"></div>
+    <p>当前为 HTML 原型，确认后只模拟停止状态。</p>
+    <div class="dialog-actions"><button class="button" id="cancel-stop" autofocus>继续运行</button><button class="button danger" id="confirm-stop">确认停止</button></div>
+  </dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <script>
+    'use strict';
+    // Independent design prototype. No shell execution, SDK calls, or external requests.
+    // Status and mode remain separate, matching pi-bash-jobs/types.ts.
+    // Durations, retained bytes/lines, cursor, partial and lost map to InspectJobView.
+    const $ = (id) => document.getElementById(id);
+    const icon = (name, extra = '') => `<svg class="icon ${extra}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+    const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+    let demoStartedAt = Date.now();
+    const BASE_LINES = [
+      '',
+      '> @pidesk/desktop build',
+      '> tsc -b && vite build',
+      '',
+      '  vite v7.2.2 building client environment for production...',
+      '',
+      '  ✓ 286 modules transformed.',
+      '  rendering chunks...',
+      '  computing gzip size...',
+      '',
+      '  dist/index.html                         0.64 kB │ gzip:   0.38 kB',
+      '  dist/assets/index-Bf7YQn2a.css          48.21 kB │ gzip:   9.76 kB',
+      '  dist/assets/vendor-Cp3rXk9m.js        174.62 kB │ gzip:  56.14 kB',
+      '  dist/assets/index-Dq8Ws4vN.js         328.57 kB │ gzip: 102.83 kB',
+      '',
+      '  ✓ client built in 8.42s',
+      '',
+      '> @pidesk/desktop build:main',
+      '> vite build --config vite.main.config.ts',
+      '',
+      '  vite v7.2.2 building main process for production...',
+      '  transforming src/main/index.ts',
+      '  transforming src/main/agent/session-manager.ts',
+      '  transforming src/main/extensions/view-host.ts',
+      '  transforming src/main/process/job-monitor.ts'
+    ];
+    function createJobs() {
+      const now = Date.now();
+      const make = (data) => ({ detached: true, reason: 'explicit', lost: false, more: false, sequence: 0, createdAt: now - (data.duration + (data.status === 'running' ? 0 : data.idle || 0)) * 1000, lastAt: now - (data.idle || 0) * 1000, ...data });
+      return [
+        make({ id: 'J-12', label: '启动开发服务器', command: 'pnpm dev --host 127.0.0.1', mode: 'detach', status: 'running', duration: 751, idle: 8, reason: 'rule: pnpm dev', lines: ['', '> @pidesk/desktop dev', '> vite --host 127.0.0.1', '', '  VITE v7.2.2  ready in 412 ms', '', '  ➜  Local:   http://127.0.0.1:5173/', '  ➜  press h + enter to show help', '', '  [vite] hmr update /src/views/BashJobsView.tsx', '  [vite] hmr update /src/styles/theme.css', '  [vite] page reload src/main.tsx'] }),
+        make({ id: 'J-11', label: '构建桌面客户端', command: 'pnpm --filter @pidesk/desktop build', mode: 'long', status: 'running', duration: 203, idle: 1, lines: [...BASE_LINES] }),
+        make({ id: 'J-10', label: '监听类型检查', command: 'pnpm exec tsc --noEmit --watch', mode: 'detach', status: 'running', duration: 602, idle: 375, lines: ['', '  Starting compilation in watch mode...', '', '  Found 0 errors. Watching for file changes.', '', '  当前没有新的文件变更。'] }),
+        make({ id: 'J-09', label: '运行扩展测试', command: 'pnpm exec vitest run packages/pi-bash-jobs', mode: 'finish', status: 'exited', exitCode: 1, detached: false, duration: 14, idle: 982, reason: 'default', lines: ['', ' RUN  v4.0.0 /workspace/MyPiExtension', '', ' ✓ test/ring.test.ts (24 tests) 18ms', ' ✓ test/policy.test.ts (19 tests) 12ms', ' ❯ test/delivery.test.ts (12 tests | 1 failed) 108ms', '', ' FAIL  test/delivery.test.ts > delivery > consumes final output', ' AssertionError: expected 2 to be 1', '', '  Expected: 1', '  Received: 2', '', '  ❯ test/delivery.test.ts:142:26', '', ' Test Files  1 failed | 2 passed (3)', '      Tests  1 failed | 54 passed (55)', '   Duration  1.42s', '', ' ELIFECYCLE  Command failed with exit code 1.'] }),
+        make({ id: 'J-08', label: '检查代码规范', command: 'pnpm exec biome check packages/pi-bash-jobs', mode: 'finish', status: 'exited', exitCode: 0, detached: false, duration: 2, idle: 1204, reason: 'default', lines: ['', 'Checked 28 files in 214ms. No fixes applied.', '', 'Process exited with code 0.'] }),
+        make({ id: 'J-07', label: '恢复的旧服务', command: 'pnpm --filter @pidesk/preview dev', mode: 'detach', status: 'orphaned', duration: 1832, idle: 1832, lost: true, more: true, lines: ['', '> @pidesk/preview dev', '', '  VITE v7.2.2  ready in 386 ms', '  ➜  Local:   http://127.0.0.1:4173/', '', '  [vite] hmr update /src/Preview.tsx'] })
+      ];
+    }
+    let jobs = createJobs();
+    const state = { selected: 'J-11', filter: 'all', tab: 'output', query: '', logQuery: '', wrap: true, playing: true, pendingStop: null };
+    const reading = new Map();
+    const reader = (id) => { if (!reading.has(id)) reading.set(id, { follow: true, top: 0, unread: 0 }); return reading.get(id); };
+    const selectedJob = () => jobs.find((job) => job.id === state.selected);
+    const ended = (job) => job.status === 'exited' || job.status === 'killed';
+    const visualState = (job) => job.status === 'exited' ? (job.exitCode === 0 ? 'success' : 'failed') : job.status;
+    const labels = { running: '运行中', success: '已完成', failed: '执行失败', killed: '已停止', orphaned: '状态待确认' };
+    const stateIcons = { running: 'running', success: 'check', failed: 'failed', killed: 'stop', orphaned: 'orphaned' };
+    function elapsed(job) { return job.duration + (job.status === 'running' ? Math.floor((Date.now() - demoStartedAt) / 1000) : 0); }
+    function duration(seconds) { const s = Math.max(0, seconds); return s >= 3600 ? `${Math.floor(s / 3600)}h ${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}m` : `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
+    function sinceLast(job) { return Math.max(0, Math.floor((Date.now() - job.lastAt) / 1000)); }
+    function relative(seconds) { return seconds < 3 ? '刚刚' : seconds < 60 ? `${seconds}s 前` : seconds < 3600 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s 前` : `${Math.floor(seconds / 3600)}h 前`; }
+    function retainedBytes(job) { return new TextEncoder().encode(job.lines.join('\n')).length; }
+    function bytesLabel(bytes) { return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`; }
+    function clock(value) { return new Date(value).toLocaleTimeString('zh-CN', { hour12: false }); }
+    function visibleJobs() { return jobs.filter((job) => (state.filter === 'all' || (state.filter === 'running' ? job.status === 'running' : ended(job))) && `${job.id} ${job.label} ${job.command}`.toLowerCase().includes(state.query)); }
+    function renderCounts() {
+      const running = jobs.filter((job) => job.status === 'running').length;
+      const finished = jobs.filter(ended).length;
+      $('running-count').textContent = $('filter-running').textContent = running;
+      $('ended-count').textContent = $('filter-ended').textContent = finished;
+      $('orphaned-count').textContent = jobs.filter((job) => job.status === 'orphaned').length;
+      $('filter-all').textContent = jobs.length;
+      $('total-label').textContent = `${jobs.length} 个作业`;
+    }
+    function renderList() {
+      const list = visibleJobs();
+      $('job-list').innerHTML = list.length ? list.map((job) => {
+        const status = visualState(job);
+        return `<button class="job" data-job="${job.id}" data-state="${status}" aria-pressed="${job.id === state.selected}" aria-label="${escapeHtml(job.label)}，${labels[status]}，${job.id}"><span class="job-first"><span class="state-icon">${icon(stateIcons[status], status === 'running' ? 'spinner' : '')}</span><span class="job-title">${escapeHtml(job.label)}</span><span class="job-id">${job.id}</span></span><span class="job-command" style="display:block">${escapeHtml(job.command)}</span><span class="job-meta"><span class="state-word">${labels[status]}</span><span class="mode-tag">${job.mode}</span><span class="duration" data-duration="${job.id}">${job.status === 'orphaned' ? '只读' : duration(elapsed(job))}</span></span></button>`;
+      }).join('') : `<div class="empty-state">${icon('search')}<strong>没有匹配的作业</strong><span>尝试其他关键词或筛选条件。</span></div>`;
+      renderCounts();
+    }
+    function saveReading() { const job = selectedJob(); if (job) reader(job.id).top = $('log-scroll').scrollTop; }
+    function selectJob(id) {
+      saveReading(); state.selected = id; state.logQuery = ''; $('log-search').value = ''; renderList(); renderDetail();
+    }
+    function applyFilters() {
+      saveReading(); const visible = visibleJobs();
+      if (!visible.some((job) => job.id === state.selected)) { state.selected = visible[0]?.id || null; state.logQuery = ''; $('log-search').value = ''; }
+      renderList(); renderDetail();
+    }
+    function updateMetrics() {
+      const job = selectedJob(); if (!job) return;
+      $('duration-label').textContent = job.status === 'orphaned' ? '上次记录时长' : job.status === 'running' ? '已运行' : '运行时长';
+      $('duration-value').textContent = duration(elapsed(job));
+      $('idle-value').textContent = relative(sinceLast(job));
+      $('idle-value').classList.toggle('idle', job.status === 'running' && sinceLast(job) >= 300);
+      $('output-value').textContent = `${job.lines.length} 行 · ${bytesLabel(retainedBytes(job))}`;
+      $('exit-value').textContent = job.exitCode ?? '—';
+      $('exit-value').style.color = job.exitCode === 0 ? 'var(--green)' : job.exitCode ? 'var(--red)' : '';
+      $('cursor-label').textContent = `cursor ${job.lines.length}`;
+      document.querySelectorAll('[data-duration]').forEach((element) => { const item = jobs.find((candidate) => candidate.id === element.dataset.duration); element.textContent = item.status === 'orphaned' ? '只读' : duration(elapsed(item)); });
+    }
+    function highlight(text) {
+      const query = state.logQuery.toLowerCase(); if (!query) return escapeHtml(text);
+      let html = '', from = 0, index;
+      while ((index = text.toLowerCase().indexOf(query, from)) !== -1) { html += escapeHtml(text.slice(from, index)) + `<mark>${escapeHtml(text.slice(index, index + query.length))}</mark>`; from = index + query.length; }
+      return html + escapeHtml(text.slice(from));
+    }
+    function colorLine(line) {
+      const trimmed = line.trim();
+      if (/^(FAIL|AssertionError|ELIFECYCLE|❯|Received:)/.test(trimmed)) return 'text-red';
+      if (/^(✓|Checked|Found 0|Expected:)/.test(trimmed)) return 'text-green';
+      if (/^(➜|VITE|vite v)/.test(trimmed)) return 'text-blue';
+      if (/^>/.test(trimmed)) return 'text-bright';
+      if (/^\[vite\]/.test(trimmed)) return 'text-purple';
+      if (/WARN/.test(trimmed)) return 'text-amber';
+      return '';
+    }
+    function renderLog() {
+      const job = selectedJob(); if (!job) return;
+      const view = reader(job.id), scroll = $('log-scroll'), oldTop = view.top;
+      const matching = job.lines.map((line, index) => ({ line, index })).filter(({ line }) => !state.logQuery || line.toLowerCase().includes(state.logQuery.toLowerCase()));
+      $('match-count').textContent = state.logQuery ? `${matching.length} 行匹配` : '';
+      const logHtml = matching.map(({ line, index }) => `<div class="log-line"><span class="line-number" aria-hidden="true">${index + 1}</span><span class="line-content"><span class="${colorLine(line)}">${highlight(line) || ' '}</span></span></div>`).join('');
+      const status = visualState(job);
+      const tailText = state.logQuery ? '仅显示包含关键词的保留行' : job.status === 'running' ? '作业仍在运行，等待后续输出' : job.status === 'orphaned' ? '以上为恢复时保留的输出' : job.status === 'killed' ? '作业已停止，日志已保留' : `进程已退出 · exit ${job.exitCode}`;
+      scroll.innerHTML = (matching.length ? logHtml : `<div class="empty-state">${icon('search')}<strong>没有匹配的日志</strong><span>更换关键词或清空筛选。</span></div>`) + `<div class="tail-divider" data-state="${status}">${tailText}</div>`;
+      scroll.classList.toggle('wrap', state.wrap);
+      $('follow-toggle').setAttribute('aria-pressed', String(view.follow));
+      $('follow-toggle').innerHTML = `${icon(view.follow ? 'down' : 'pause')}<span>${view.follow ? '跟随输出' : '已暂停跟随'}</span>`;
+      let notice = '';
+      if (job.status === 'orphaned') notice = '从上次会话恢复，无法观测当前进程状态或退出码。这里只能查看保留日志。';
+      else if (status === 'failed') notice = `作业以退出码 ${job.exitCode} 结束。请在日志中查看失败原因。`;
+      else if (job.status === 'running' && sinceLast(job) >= 300) notice = '已超过 5 分钟没有新输出。静默不代表卡死，作业仍处于运行状态。';
+      if (job.lost) notice += ' 此前的日志游标已失效，部分早期输出不可用。';
+      $('log-notice').hidden = !notice;
+      $('log-notice').classList.toggle('error', status === 'failed');
+      $('log-notice').innerHTML = notice ? `${icon(status === 'failed' ? 'failed' : 'info')}<span>${escapeHtml(notice)}</span>` : '';
+      $('stream-status').innerHTML = job.status === 'running' ? '<i class="dot pulse"></i>模拟实时输出' : `${icon(job.status === 'orphaned' ? 'lock' : 'check')}<span>${job.status === 'orphaned' ? '恢复快照' : '输出已结束'}</span>`;
+      $('tail-status').textContent = job.status === 'running' ? '· 非最终结果' : job.more ? '· 仅保留片段' : '';
+      if (state.tab === 'output') {
+        if (view.follow) { scroll.scrollTop = scroll.scrollHeight; view.unread = 0; }
+        else scroll.scrollTop = oldTop;
+        view.top = scroll.scrollTop;
+      }
+      updateUnread();
+    }
+    function updateUnread() {
+      const job = selectedJob(); if (!job) return;
+      const view = reader(job.id);
+      $('new-lines').hidden = view.follow || view.unread === 0 || state.tab !== 'output';
+      $('new-lines').querySelector('span').textContent = `${view.unread} 行新输出 · 回到底部`;
+    }
+    function renderDetails() {
+      const job = selectedJob(); if (!job) return;
+      const modeHelp = {
+        finish: '优先等待命令结束；超过软预算或静默阈值时可以转入后台，mode 仍保留为 finish。',
+        detach: '启动后立即让出当前调用。作业在后台继续运行，适合开发服务器和文件监听。',
+        long: '先在宽限期内等待；作业仍未退出时转入后台，适合构建、下载等长任务。'
+      };
+      const fields = [ ['作业 ID', job.id], ['原始状态', job.status], ['执行模式', job.mode], ['模式来源', job.reason], ['是否已转入后台', job.detached ? '是' : '否'], ['开始时间', clock(job.createdAt)], ['最近输出时间', clock(job.lastAt)], ['终止来源', job.killedBy || '—'], ['日志游标', String(job.lines.length)], ['日志保留', job.lost ? 'lost: true · 早期输出不可用' : '当前保留片段'] ];
+      const lifecycle = [ ['命令启动', clock(job.createdAt)], ...(job.detached ? [['转入后台', job.mode === 'long' ? '宽限期后' : '启动后']] : []), [job.status === 'running' ? '持续收集输出' : job.status === 'orphaned' ? '会话恢复，转为只读' : job.status === 'killed' ? '用户停止（演示）' : `进程退出 · exit ${job.exitCode}`, job.status === 'running' ? '进行中' : job.status === 'orphaned' ? '退出状态未知' : duration(elapsed(job))] ];
+      $('details-panel').innerHTML = `<div class="details-section"><h3>执行信息</h3><dl class="detail-grid">${fields.map(([key, value]) => `<div><dt>${key}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl></div><div class="details-section"><h3>执行模式</h3><p class="details-note"><code>${job.mode}</code> · ${modeHelp[job.mode]}</p></div><div class="details-section"><h3>作业生命周期</h3><ol class="lifecycle">${lifecycle.map(([label, time]) => `<li><span>${escapeHtml(label)}</span><time>${escapeHtml(time)}</time></li>`).join('')}</ol></div><p class="details-note">本稿基于 <code>InspectJobView</code> 字段设计。日志只读；「跟随输出」控制阅读位置。作业状态与命令模式分别呈现。</p>`;
+    }
+    function renderDetail() {
+      const job = selectedJob();
+      ['detail-header', 'detail-tabs-row', 'log-status'].forEach((id) => { $(id).hidden = !job; });
+      $('output-panel').hidden = !job || state.tab !== 'output';
+      $('details-panel').hidden = !job || state.tab !== 'details';
+      $('detail-empty').hidden = Boolean(job);
+      if (!job) return;
+      const status = visualState(job);
+      $('detail-title').textContent = job.label;
+      $('detail-state').dataset.state = status;
+      $('detail-state').innerHTML = `${icon(stateIcons[status], status === 'running' ? 'spinner' : '')}${labels[status]}`;
+      $('detail-subtitle').innerHTML = `<span class="mono">${job.id}</span><span class="separator">/</span><span class="mono">${job.mode}</span><span class="separator">/</span><span>${job.status === 'orphaned' ? '恢复作业 · 只读' : job.detached ? '已转入后台' : '前台调用'}</span>`;
+      $('command').textContent = job.command;
+      $('stop-button').hidden = job.status !== 'running';
+      updateMetrics(); renderLog(); renderDetails();
+    }
+    function switchTab(tab) {
+      saveReading(); state.tab = tab;
+      document.querySelectorAll('[data-tab]').forEach((button) => { const active = button.dataset.tab === tab; button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1; });
+      $('log-tools').hidden = tab !== 'output'; renderDetail();
+    }
+    let toastTimer;
+    function toast(message) { clearTimeout(toastTimer); $('toast').textContent = message; $('toast').hidden = false; toastTimer = setTimeout(() => { $('toast').hidden = true; }, 2600); }
+    async function copyText(text) {
+      try {
+        if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+        else { const field = document.createElement('textarea'); field.value = text; field.style.cssText = 'position:fixed;opacity:0'; document.body.append(field); field.select(); const ok = document.execCommand('copy'); field.remove(); if (!ok) throw new Error('Clipboard unavailable'); }
+        toast('已复制到剪贴板');
+      } catch { toast('浏览器未允许复制，可直接选中日志文本复制。'); }
+    }
+    function setTheme(theme) {
+      document.documentElement.dataset.theme = theme;
+      const label = `切换为${theme === 'dark' ? '浅' : '深'}色主题`;
+      $('theme-toggle').setAttribute('aria-label', label); $('theme-toggle').title = label;
+      $('theme-toggle').innerHTML = icon(theme === 'dark' ? 'sun' : 'moon');
+      try { localStorage.setItem('pibash-design-theme', theme); } catch { /* Local-file storage may be disabled. */ }
+    }
+    $('theme-toggle').addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
+    try { setTheme(localStorage.getItem('pibash-design-theme') === 'light' ? 'light' : 'dark'); } catch { setTheme('dark'); }
+    $('job-list').addEventListener('click', (event) => { const button = event.target.closest('[data-job]'); if (button) selectJob(button.dataset.job); });
+    $('job-search').addEventListener('input', (event) => { state.query = event.target.value.trim().toLowerCase(); applyFilters(); });
+    document.querySelectorAll('[data-filter]').forEach((button) => button.addEventListener('click', () => { state.filter = button.dataset.filter; document.querySelectorAll('[data-filter]').forEach((item) => item.setAttribute('aria-pressed', String(item === button))); applyFilters(); }));
+    document.querySelectorAll('[data-tab]').forEach((button) => {
+      button.addEventListener('click', () => switchTab(button.dataset.tab));
+      button.addEventListener('keydown', (event) => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { event.preventDefault(); switchTab(event.key === 'Home' ? 'output' : event.key === 'End' ? 'details' : state.tab === 'output' ? 'details' : 'output'); $(`tab-${state.tab}`).focus(); } });
+    });
+    $('log-search').addEventListener('input', (event) => { state.logQuery = event.target.value; renderLog(); });
+    $('wrap-toggle').addEventListener('click', () => { saveReading(); state.wrap = !state.wrap; $('wrap-toggle').setAttribute('aria-pressed', String(state.wrap)); renderLog(); });
+    function followOutput() { const job = selectedJob(); if (!job) return; const view = reader(job.id); view.follow = true; view.unread = 0; renderLog(); }
+    $('follow-toggle').addEventListener('click', () => { const job = selectedJob(); if (!job) return; const view = reader(job.id); view.follow = !view.follow; saveReading(); renderLog(); });
+    $('new-lines').addEventListener('click', followOutput);
+    $('log-scroll').addEventListener('scroll', () => {
+      const job = selectedJob(); if (!job || state.tab !== 'output') return;
+      const scroll = $('log-scroll'), view = reader(job.id); view.top = scroll.scrollTop;
+      if (view.follow && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight > 42) {
+        view.follow = false; $('follow-toggle').setAttribute('aria-pressed', 'false'); $('follow-toggle').innerHTML = `${icon('pause')}<span>已暂停跟随</span>`;
+      }
+    }, { passive: true });
+    $('copy-command').addEventListener('click', () => { const job = selectedJob(); if (job) copyText(job.command); });
+    $('copy-log').addEventListener('click', () => { const job = selectedJob(); if (job) copyText(job.lines.join('\n')); });
+    $('export-log').addEventListener('click', () => {
+      const job = selectedJob(); if (!job) return;
+      const header = `# PiBash HTML prototype — simulated data\n# ${job.id} | ${job.command}\n# Retained output only; status: ${job.status}\n\n`;
+      const url = URL.createObjectURL(new Blob([header, job.lines.join('\n')], { type: 'text/plain;charset=utf-8' }));
+      const link = document.createElement('a'); link.href = url; link.download = `pibash-demo-${job.id}.log`; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); toast('已导出演示作业的保留日志');
+    });
+    $('stop-button').addEventListener('click', () => { const job = selectedJob(); if (!job || job.status !== 'running') return; state.pendingStop = job.id; $('stop-dialog-command').textContent = `${job.id} · ${job.command}`; $('stop-dialog').showModal(); });
+    $('cancel-stop').addEventListener('click', () => { state.pendingStop = null; $('stop-dialog').close(); });
+    $('stop-dialog').addEventListener('cancel', () => { state.pendingStop = null; });
+    $('confirm-stop').addEventListener('click', () => {
+      const job = jobs.find((item) => item.id === state.pendingStop);
+      if (job && job.status === 'running') {
+        job.duration = elapsed(job); job.status = 'killed'; job.killedBy = 'user'; job.lines.push('', '[演示] 作业及其子进程已停止。'); job.lastAt = Date.now();
+        toast(`${job.id} 已模拟停止，日志已保留`);
+      }
+      state.pendingStop = null; $('stop-dialog').close(); renderList(); renderDetail();
+    });
+    function renderDemoControl() { $('demo-toggle').setAttribute('aria-pressed', String(state.playing)); $('demo-toggle').innerHTML = `${icon(state.playing ? 'pause' : 'play')}<span>${state.playing ? '暂停演示流' : '播放演示流'}</span>`; }
+    $('demo-toggle').addEventListener('click', () => { state.playing = !state.playing; renderDemoControl(); });
+    $('reset-demo').addEventListener('click', () => {
+      demoStartedAt = Date.now(); jobs = createJobs(); reading.clear(); state.selected = 'J-11'; state.filter = 'all'; state.query = ''; state.logQuery = ''; state.playing = true; state.wrap = true;
+      $('job-search').value = $('log-search').value = ''; document.querySelectorAll('[data-filter]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.filter === 'all'))); $('wrap-toggle').setAttribute('aria-pressed', 'true'); renderDemoControl(); switchTab('output'); renderList(); toast('演示已重置');
+    });
+    document.addEventListener('keydown', (event) => {
+      const editing = event.target instanceof HTMLElement && (event.target.matches('input, textarea') || event.target.isContentEditable);
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !$('stop-dialog').open) { event.preventDefault(); $('job-search').focus(); $('job-search').select(); }
+      else if (event.key === '/' && !editing && !$('stop-dialog').open && selectedJob()) { event.preventDefault(); switchTab('output'); $('log-search').focus(); }
+      else if (event.key === 'Escape' && event.target === $('log-search') && state.logQuery) { state.logQuery = ''; $('log-search').value = ''; renderLog(); }
+    });
+    const buildModules = ['extensions/view-registry.ts', 'agent/tool-events.ts', 'process/output-buffer.ts', 'workspace/session-store.ts', 'extensions/action-router.ts', 'agent/message-stream.ts'];
+    const devFiles = ['views/BashJobsView.tsx', 'components/JobList.tsx', 'styles/terminal.css', 'components/LogViewer.tsx'];
+    setInterval(() => {
+      if (!state.playing) return;
+      for (const job of jobs) {
+        if (job.status !== 'running' || job.id === 'J-10') continue;
+        job.sequence += 1;
+        const nextLine = job.id === 'J-12' ? `  [vite] hmr update /src/${devFiles[(job.sequence - 1) % devFiles.length]}` : `  transforming src/main/${buildModules[(job.sequence - 1) % buildModules.length]}`;
+        job.lines.push(nextLine); job.lastAt = Date.now();
+        if (!reader(job.id).follow || (job.id === state.selected && state.tab !== 'output')) reader(job.id).unread += 1;
+        if (job.id === state.selected) { renderLog(); updateMetrics(); if (state.tab === 'details') renderDetails(); }
+      }
+    }, 3800);
+    setInterval(updateMetrics, 1000);
+    renderList(); renderDetail();
+  </script>
+</body>
+</html>

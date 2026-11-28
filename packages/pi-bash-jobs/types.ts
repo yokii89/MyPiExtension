@@ -43,6 +43,17 @@ export interface JobRecord {
 	exitedAt?: number;
 	exitCode?: number;
 	killedBy?: KillReason;
+	/** Original Bash tool call id in the owning session transcript. */
+	sourceToolCallId?: string;
+	/** OS creation identity; a restored PID alone never authorizes a stop. */
+	processIdentity?: string;
+	processStartedAt?: number;
+	/** A restored process can be alive without an observable exit or output stream. */
+	processState?: "alive" | "gone" | "unknown";
+	/** Stable session owner for the bounded saved log. */
+	logSessionId?: string;
+	/** True once the bounded saved log has been written and is still present. */
+	logAvailable?: boolean;
 	/** Set once `execute()` returned while the process was still running. */
 	detached: boolean;
 	/** How many bytes/lines the ring is holding right now (not lifetime totals). */

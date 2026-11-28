@@ -161,6 +161,38 @@ failure this extension removes.
 | `pi-hang-guard` | Coexists (read-only), but its `setStatus` is dropped by PiDesk; this extension removes the need for it. |
 | `pi-background`, `pi-bg-tasks` | Same idea, opposite default: they wait for the model to opt in; this one also covers the case where it forgets. |
 
+## PiDesk · PiBash
+
+PiDesk discovers the `bash-jobs` panel as **PiBash** (`terminal-window`,
+`onSessionView`). The package manifest covers package installs; the adjacent
+`index.pidesk.json` exposes the same contribution when the monorepo loads `index.ts`.
+The extension uses the bundled `@pidesk/view-sdk` 0.7.0 and requires Host capability
+`view-bash-workspace` for the workspace. Older Hosts show upgrade instructions only.
+Terminal Pi continues to use `/bash-jobs` and the existing model tools.
+
+The main session binds the panel after snapshot restore. Its source is the live
+registry and output ring: running jobs appear first, newest first within each group.
+Search covers job ID, label and command across the complete registry before status
+filtering and paging. Pages contain at most 40 jobs and shrink to the actual Host
+budget. Selection stays on the current page. Switching sessions preserves the
+registry’s existing job retention behavior.
+
+Output is a recent fragment (at most 200 lines / 16 KiB, reduced further for Host
+budgets), with ANSI escapes removed and the ring’s committed cursor and line
+numbers. Pending fragments refresh once per second; committed output is coalesced
+through the SDK to at most four updates per second. Copy/export on the Host contains
+only the displayed fragment. Viewing the panel never marks model output consumed
+and never suppresses a pending completion notice. Restored jobs show only their
+saved fragment and cannot be stopped from the panel.
+
+The Host confirms a stop before sending the job-specific action. The controller
+rechecks the active session, current view, visible selection and running status,
+then calls `registry.kill(id, "user")`. It waits for the real exit for up to five
+seconds and reports failures/timeouts without claiming the process stopped. Closing
+the panel does not kill jobs. Shutdown, session replacement and reconnect discard
+old listeners, sampling timers, queued frames and stop observers; the SDK owns slot
+retry and the shared process client is released on teardown.
+
 ## Tests
 
 ```bash
@@ -171,4 +203,6 @@ The state machine, classification, ring buffer, persistence, wake queue and tool
 controlled clocks and processes. `test/delivery-sdk.test.ts` runs the real `AgentSession` loop with
 a local scripted model, verifies tool/command registration, and checks model-call counts and
 transcript notices after an expired timer and a terminal inspect. No model service is contacted.
-`test/platform.test.ts` exercises the real spawn/exit/kill path.
+`test/platform.test.ts` exercises the real spawn/exit/kill path. The desktop projection,
+lifecycle and wiring suites inject SDK ports and run without a desktop connection;
+they cover budgets, complete value validation, reconnect cleanup and confirmed user stops.

@@ -18,6 +18,10 @@ export interface CreateJobInput {
 	mode: JobMode;
 	reason: string;
 	pid?: number;
+	/** Stable session owner for the per-job tee log. */
+	logSessionId?: string;
+	/** Original Bash tool call id in the owning session transcript. */
+	sourceToolCallId?: string;
 	/** Kills the underlying process; supplied by the process layer. */
 	kill: (reason: KillReason) => void;
 	ring: RingBuffer;
@@ -121,6 +125,12 @@ export function createJobRegistry(options: JobRegistryOptions = {}): JobRegistry
 					pid: job.pid,
 					startedAt: job.startedAt,
 					lastOutputAt: job.lastOutputAt,
+					sourceToolCallId: job.sourceToolCallId,
+					processIdentity: job.processIdentity,
+					processStartedAt: job.processStartedAt,
+					processState: job.processState,
+					logSessionId: job.logSessionId,
+					logAvailable: job.logAvailable,
 					exitedAt: job.exitedAt,
 					exitCode: job.exitCode,
 					killedBy: job.killedBy,
@@ -160,6 +170,8 @@ export function createJobRegistry(options: JobRegistryOptions = {}): JobRegistry
 					status: "running",
 					reason: input.reason,
 					pid: input.pid,
+					logSessionId: input.logSessionId,
+					sourceToolCallId: input.sourceToolCallId,
 					startedAt: createdAt,
 					lastOutputAt: createdAt,
 					detached: false,

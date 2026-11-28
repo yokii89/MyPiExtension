@@ -14,7 +14,11 @@ import { describe, expect, it, vi } from "vitest";
 import bashJobsExtension from "../index.ts";
 import { type ShellExit, spawnShellCommand } from "../infra/shell.ts";
 
-vi.mock("../infra/shell.ts", () => ({ spawnShellCommand: vi.fn(), isProcessAlive: () => false }));
+vi.mock("../infra/shell.ts", () => ({
+	spawnShellCommand: vi.fn(),
+	isProcessAlive: () => false,
+	killProcessTree: vi.fn(),
+}));
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 

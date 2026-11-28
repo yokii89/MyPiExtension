@@ -23,6 +23,7 @@ import {
 import type { Job, JobRegistry } from "../core/jobs.ts";
 import { nextWaitAction, resolveMode, WAIT_TICK_MS } from "../core/policy.ts";
 import { settleAwareWait } from "../core/wait.ts";
+import { defaultProcessIdentityPort, type ProcessIdentityPort } from "../infra/processIdentity.ts";
 import { createRingBuffer, tailWithinBytes } from "../infra/ring.ts";
 import type { ShellChild, ShellExit } from "../infra/shell.ts";
 import type { JobLogTee } from "../infra/tee.ts";
@@ -42,6 +43,10 @@ export interface RunBashContext {
 	signal?: AbortSignal;
 	/** Same callback contract as pi's tool `execute`. */
 	onUpdate?: (update: { content: { type: "text"; text: string }[]; details: undefined }) => void;
+	/** Original tool call id supplied by pi; retained for Desktop source links. */
+	sourceToolCallId?: string;
+	/** Session that owns the bounded saved log; it must not follow `/new`. */
+	logSessionId?: string;
 	/** Notified when a blocking call has been silent for `idleWarnSec`. */
 	onIdleNotice?: (job: Job, idleSec: number, detachInSec: number) => void;
 }
@@ -76,10 +81,14 @@ export interface RunBashDeps {
 	receiptLines?: number;
 	/** Per-session job log tee (方案 B); provider because the tool outlives sessions. */
 	tee?: () => JobLogTee | undefined;
+	/** Async process identity probe. It is scheduled off the command's return path. */
+	processIdentity?: ProcessIdentityPort;
 }
 
 const DEFAULT_RECEIPT_LINES = 20;
 const UPDATE_THROTTLE_MS = 100;
+/** Let short commands settle before probing; detached/long jobs are sampled without awaiting it. */
+const PROCESS_IDENTITY_CAPTURE_DELAY_MS = 250;
 
 function textResult(text: string, extra: Partial<BashToolResult> = {}): BashToolResult {
 	return { content: [{ type: "text", text }], details: undefined, ...extra };
@@ -167,13 +176,34 @@ export async function runBash(deps: RunBashDeps, params: BashParams, context: Ru
 		mode: decision.mode,
 		reason: decision.reason,
 		pid: child.pid,
+		logSessionId: context.logSessionId,
+		sourceToolCallId: context.sourceToolCallId,
 		kill: () => child.kill(),
 		ring,
 	});
 
-	// 方案 B：committed lines tee 到作业日志（stripAnsi 后），PiDesk 详情页签增量 tail。
+	const identityPort = deps.processIdentity ?? defaultProcessIdentityPort;
+	let identityTimer: NodeJS.Timeout | undefined = setTimeout(() => {
+		identityTimer = undefined;
+		if (job.status !== "running" || job.pid === undefined) return;
+		void identityPort.probe(job.pid).then((probe) => {
+			if (job.status !== "running") return;
+			if (probe.state === "alive") {
+				job.processIdentity = probe.processIdentity;
+				job.processStartedAt = probe.processStartedAt;
+				job.processState = "alive";
+			} else {
+				job.processState = probe.state;
+			}
+		});
+	}, PROCESS_IDENTITY_CAPTURE_DELAY_MS);
+	identityTimer.unref?.();
+
+	// 方案 B: committed lines tee 到作业日志（stripAnsi 后），PiDesk 详情页签增量 tail.
 	// attach 在同一同步块里紧随 create，child.onData 的首批 commit 不可能先于订阅到达。
-	deps.tee?.()?.attach(job.id, ring);
+	deps.tee?.()?.attach(job.id, ring, () => {
+		job.logAvailable = true;
+	});
 
 	// Output path: ring for retention, throttled onUpdate for the streaming tool row — the frame
 	// payload is capped like pi's own per-frame snapshot (see flushUpdate). Once the call returns
@@ -220,6 +250,10 @@ export async function runBash(deps: RunBashDeps, params: BashParams, context: Ru
 
 	let settledExit: ShellExit | undefined;
 	void child.exited.then((exit) => {
+		if (identityTimer) {
+			clearTimeout(identityTimer);
+			identityTimer = undefined;
+		}
 		settledExit = exit;
 		registry.settle(job.id, { exitCode: exit.exitCode, killedBy: job.killedBy });
 	});

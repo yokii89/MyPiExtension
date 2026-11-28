@@ -12,7 +12,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import bashJobsExtension from "../index.ts";
 import { type ShellChild, type ShellExit, spawnShellCommand } from "../infra/shell.ts";
 
-vi.mock("../infra/shell.ts", () => ({ spawnShellCommand: vi.fn(), isProcessAlive: () => false }));
+vi.mock("../infra/shell.ts", () => ({
+	spawnShellCommand: vi.fn(),
+	isProcessAlive: () => false,
+	killProcessTree: vi.fn(),
+}));
 
 const COALESCE_MS = 50;
 const HOUR_MS = 60 * 60 * 1000;
@@ -57,7 +61,7 @@ function wire(wakeOnExit: "followUp" | "steer" | "off" = "followUp", extra: Reco
 		join(dir, "bash-jobs.json"),
 		JSON.stringify({ wakeOnExit, longGraceSec: 0, wakeCoalesceMs: COALESCE_MS, output: { tee: false }, ...extra }),
 	);
-	const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
+	const handlers = new Map<string, ((event: unknown, ctx: ExtensionContext) => unknown)[]>();
 	const tools = new Map<string, ToolDefinition>();
 	const sendMessage = vi.fn();
 	let idle = false;
@@ -68,13 +72,23 @@ function wire(wakeOnExit: "followUp" | "steer" | "off" = "followUp", extra: Reco
 		sessionManager: { getSessionId: () => "boundary", getSessionFile: () => undefined },
 	} as unknown as ExtensionToolContext;
 	bashJobsExtension({
-		on: (name: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => handlers.set(name, handler),
+		on: (name: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => {
+			handlers.set(name, [...(handlers.get(name) ?? []), handler]);
+			return () => {};
+		},
 		registerTool: (tool: ToolDefinition) => tools.set(tool.name, tool),
 		registerCommand: () => {},
 		sendMessage,
 	} as unknown as ExtensionAPI);
-	const emit = async (name: string, payload: unknown = {}) =>
-		(await handlers.get(name)?.(payload, ctx)) as BoundaryResult | undefined;
+	const emit = async (name: string, payload: unknown = {}): Promise<BoundaryResult | undefined> => {
+		let result: BoundaryResult | undefined;
+		// Pi invokes all lifecycle subscribers in registration order.
+		for (const handler of handlers.get(name) ?? []) {
+			const next = await handler(payload, ctx);
+			if (next !== undefined) result = next as BoundaryResult;
+		}
+		return result;
+	};
 	void emit("session_start");
 	cleanups.push(async () => {
 		await emit("session_shutdown");

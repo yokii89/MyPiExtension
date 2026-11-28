@@ -3,6 +3,7 @@
  * snapshot module (and tests can point both at a temp dir through HOME/USERPROFILE).
  */
 
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
@@ -44,4 +45,13 @@ export function jobLogDir(sessionId: string, env: NodeJS.ProcessEnv = process.en
 
 export function jobLogPath(sessionId: string, jobId: string, env: NodeJS.ProcessEnv = process.env): string {
 	return join(jobLogDir(sessionId, env), `${jobId}.log`);
+}
+
+/** The projection only needs this boolean; it never exposes the derived path to the Host. */
+export function jobLogExists(
+	sessionId: string | undefined,
+	jobId: string,
+	env: NodeJS.ProcessEnv = process.env,
+): boolean {
+	return sessionId !== undefined && existsSync(jobLogPath(sessionId, jobId, env));
 }

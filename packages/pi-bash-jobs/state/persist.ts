@@ -65,15 +65,21 @@ export function buildSnapshot(
 	jobs: { record: JobRecord; tail: string }[],
 	now: number,
 ): SnapshotFile {
+	// Newest first within each class. Active/orphaned jobs are the recovery contract and are
+	// never displaced by a later burst of short-lived commands; only terminal history is capped.
+	const projected = jobs.map((job) => ({ record: projectJobRecord(job.record), tail: trimTail(job.tail) }));
+	const active = projected
+		.filter(({ record }) => record.status === "running" || record.status === "orphaned")
+		.sort((a, b) => b.record.startedAt - a.record.startedAt);
+	const ended = projected
+		.filter(({ record }) => record.status !== "running" && record.status !== "orphaned")
+		.sort((a, b) => b.record.startedAt - a.record.startedAt)
+		.slice(0, MAX_PERSISTED_JOBS);
 	return {
 		version: SNAPSHOT_VERSION,
 		sessionId,
 		updatedAt: new Date(now).toISOString(),
-		// Newest first: if a session ever hits the cap, the jobs a user cares about survive.
-		jobs: [...jobs]
-			.sort((a, b) => b.record.startedAt - a.record.startedAt)
-			.slice(0, MAX_PERSISTED_JOBS)
-			.map((job) => ({ record: projectJobRecord(job.record), tail: trimTail(job.tail) })),
+		jobs: [...active, ...ended],
 		watchers: [],
 	};
 }

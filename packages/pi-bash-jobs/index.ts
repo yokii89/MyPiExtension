@@ -20,6 +20,7 @@ import { formatJobExitNotice, formatJobList } from "./core/format.ts";
 import { createJobRegistry } from "./core/jobs.ts";
 import { decideExitWake } from "./core/notify.ts";
 import { createWakeQueue } from "./core/wake.ts";
+import { BashDesktopPanel } from "./desktop/panel.ts";
 import { jobLogDir } from "./infra/paths.ts";
 import { createRingBuffer } from "./infra/ring.ts";
 import { isProcessAlive } from "./infra/shell.ts";
@@ -38,6 +39,7 @@ const PERSIST_DEBOUNCE_MS = 500;
 export default function bashJobsExtension(pi: ExtensionAPI): void {
 	const config = loadConfig();
 	const registry = createJobRegistry();
+	const desktopPanel = new BashDesktopPanel(registry);
 	/** Jobs the model stopped itself: the tool result already says so, no wake needed. */
 	const stopNotified = new Set<string>();
 	/** Current session id, if any. Used to track the current session's jobs. */
@@ -230,7 +232,11 @@ export default function bashJobsExtension(pi: ExtensionAPI): void {
 		}
 	});
 
+	// Keep this independent and after restore: its early returns must never skip panel startup.
+	pi.on("session_start", (_event, ctx) => desktopPanel.start(ctx));
+
 	pi.on("session_shutdown", () => {
+		desktopPanel.stop();
 		if (persistTimer) clearTimeout(persistTimer);
 		persistTimer = undefined;
 		// Kill *before* snapshotting: `registry.kill` marks `killedBy` synchronously, and

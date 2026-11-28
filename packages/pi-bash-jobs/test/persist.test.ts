@@ -80,14 +80,22 @@ describe("snapshot round trip", () => {
 		expect(loaded.map((entry) => entry.record.id)).toEqual(["J-2"]);
 	});
 
-	it("caps the number of persisted jobs, newest first", () => {
+	it("caps terminal history, newest first, while retaining all active and orphaned jobs", () => {
 		const jobs = Array.from({ length: 30 }, (_, index) => ({
-			record: record({ id: `J-${index + 1}`, startedAt: index }),
+			record: record({ id: `J-${index + 1}`, startedAt: index, status: "exited" }),
 			tail: "",
 		}));
 		const file = buildSnapshot("many", jobs, 0);
 		expect(file.jobs).toHaveLength(20);
 		expect(file.jobs[0]?.record.id).toBe("J-30");
+		const active = Array.from({ length: 25 }, (_, index) => ({
+			record: record({ id: `active-${index}`, startedAt: -index, status: index % 2 ? "orphaned" : "running" }),
+			tail: "still active",
+		}));
+		const combined = buildSnapshot("many", [...jobs, ...active], 0);
+		expect(combined.jobs).toHaveLength(45);
+		expect(combined.jobs.slice(0, 25).map(({ record }) => record.id)).toEqual(active.map(({ record }) => record.id));
+		expect(combined.jobs[25]?.record.id).toBe("J-30");
 	});
 
 	it("reserves the watchers field for doc 132 and never writes garbage there", () => {

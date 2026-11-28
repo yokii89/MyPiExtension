@@ -14,7 +14,7 @@ import type { JobRegistry } from "../core/jobs.ts";
 import type { WaitSlice } from "../core/wait.ts";
 import { spawnShellCommand } from "../infra/shell.ts";
 import type { JobLogTee } from "../infra/tee.ts";
-import { type BashParams, runBash } from "../run/runBash.ts";
+import { type BashParams, type RunBashDeps, runBash } from "../run/runBash.ts";
 import type { BashJobsConfig } from "../state/config.ts";
 
 const BashParameters = Type.Object({
@@ -110,6 +110,8 @@ export interface BashToolDeps {
 	 * directory depends on the session id and is rebuilt on `session_start`.
 	 */
 	tee?: () => JobLogTee | undefined;
+	/** Injected process identity probe for focused tests. */
+	processIdentity?: RunBashDeps["processIdentity"];
 }
 
 export function createBashJobsTool(deps: BashToolDeps): ToolDefinition<typeof BashParameters, undefined> {
@@ -138,11 +140,14 @@ export function createBashJobsTool(deps: BashToolDeps): ToolDefinition<typeof Ba
 					spawn: deps.spawn ?? spawnShellCommand,
 					waitTick: deps.waitTick,
 					tee: deps.tee,
+					processIdentity: deps.processIdentity,
 				},
 				params,
 				{
 					cwd: ctx?.cwd ?? process.cwd(),
 					env: sessionEnv(ctx),
+					sourceToolCallId: _toolCallId,
+					logSessionId: ctx?.sessionManager.getSessionId(),
 					signal,
 					onUpdate,
 					onIdleNotice: (job, idleSec, detachInSec) => {
