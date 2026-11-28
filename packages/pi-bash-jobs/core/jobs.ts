@@ -101,7 +101,9 @@ export function createJobRegistry(options: JobRegistryOptions = {}): JobRegistry
 			ring,
 			exited: settle.promise,
 			markDetached() {
+				if (job.detached) return;
 				job.detached = true;
+				emit({ type: "detached", job: job.snapshot() });
 			},
 			consumed: undefined,
 			markConsumed(read) {

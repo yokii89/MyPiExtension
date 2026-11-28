@@ -14,21 +14,23 @@ import {
 	validateWorkspaceValue,
 } from "../desktop/projection.ts";
 import { createRingBuffer } from "../infra/ring.ts";
-import type { JobRecord, JobStatus } from "../types.ts";
+import type { JobMode, JobRecord, JobStatus } from "../types.ts";
 
 function fixture(count = 1) {
 	let now = 100;
 	const registry = createJobRegistry({ now: () => now++ });
-	const jobs = Array.from({ length: count }, (_, index) =>
-		registry.create({
+	const jobs = Array.from({ length: count }, (_, index) => {
+		const job = registry.create({
 			command: `command ${index}`,
 			label: `任务 ${index}`,
 			mode: "detach",
 			reason: "explicit",
 			ring: createRingBuffer({ maxBytes: 1024 * 1024, maxLines: 1000 }),
 			kill: vi.fn(),
-		}),
-	);
+		});
+		job.markDetached();
+		return job;
+	});
 	return { registry, jobs };
 }
 
@@ -57,6 +59,103 @@ function assertBudget(frame: ReturnType<typeof renderBashWorkspace>, limits: Vie
 }
 
 describe("PiBash registry projection", () => {
+	it("excludes foreground calls from counts, filters, search, paging and selection without removing them", () => {
+		const { registry, jobs } = fixture(2);
+		registry.settle(jobs[0].id, { exitCode: 0 });
+		const modes: JobMode[] = ["finish", "long", "detach"];
+		const foreground = Array.from({ length: 45 }, (_, index) => {
+			const job = registry.create({
+				command: `foreground command ${index}`,
+				label: `foreground label ${index}`,
+				mode: modes[index % modes.length],
+				reason: "explicit",
+				kill: vi.fn(),
+				ring: createRingBuffer({ maxBytes: 1000, maxLines: 10 }),
+			});
+			if (index % 4 !== 0)
+				registry.settle(job.id, {
+					exitCode: index % 4 === 1 ? 0 : 1,
+					killedBy: index % 4 === 3 ? "timeout" : undefined,
+				});
+			return job;
+		});
+		registry.restore([
+			{
+				record: { ...foreground[0].snapshot(), id: "J-999" },
+				ring: createRingBuffer({ maxBytes: 1000, maxLines: 10 }),
+			},
+		]);
+		const state = newBashPanelState();
+		state.selectedId = foreground[0].id;
+		const limits = { ...VIEW_LIMITS, maxOptionItems: 1 };
+		let node = workspace(renderBashWorkspace(registry.list(), state, limits));
+		expect(node.counts).toEqual({ total: 2, running: 1, ended: 1, orphaned: 0 });
+		expect(node.matchedJobs).toBe(2);
+		expect(node.pageCount).toBe(2);
+		expect(node.jobs.map((job) => job.id)).toEqual([jobs[1].id]);
+		expect(node.value.selectedId).toBe(jobs[1].id);
+		expect(
+			validateWorkspaceValue({ ...node.value, selectedId: foreground[0].id }, state, limits.maxStringBytes),
+		).toBe(false);
+		state.page = 1;
+		node = workspace(renderBashWorkspace(registry.list(), state, limits));
+		expect(node.jobs.map((job) => job.id)).toEqual([jobs[0].id]);
+		for (const filter of ["all", "running", "ended", "orphaned"] as const) {
+			state.filter = filter;
+			for (const query of [foreground[0].id, "foreground label", "foreground command"]) {
+				state.query = query;
+				const frame = renderBashWorkspace(registry.list(), state, limits);
+				const empty = workspace(frame);
+				expect(empty.counts).toEqual(node.counts);
+				expect(empty.jobs).toEqual([]);
+				expect(empty.matchedJobs).toBe(0);
+				expect(empty.pageCount).toBe(1);
+				expect(empty.outputJobId).toBeUndefined();
+				expect(empty.stopActionId).toBeUndefined();
+				expect(frame.actions).toEqual([]);
+				expect(empty.notice).not.toContain("恢复作业");
+			}
+		}
+		expect(registry.list()).toHaveLength(48);
+		expect(registry.get(foreground[0].id)).toBe(foreground[0]);
+	});
+
+	it.each<JobMode>(["finish", "long", "detach"])(
+		"admits %s only after it actually detaches and retains its completed and restored history",
+		(mode) => {
+			const { registry } = fixture(0);
+			const job = registry.create({
+				command: "background candidate",
+				mode,
+				reason: "explicit",
+				kill: vi.fn(),
+				ring: createRingBuffer({ maxBytes: 1000, maxLines: 10 }),
+			});
+			const state = newBashPanelState();
+			expect(workspace(renderBashWorkspace(registry.list(), state, VIEW_LIMITS)).jobs).toEqual([]);
+			job.markDetached();
+			let node = workspace(renderBashWorkspace(registry.list(), state, VIEW_LIMITS));
+			expect(node.jobs[0]).toMatchObject({ id: job.id, mode, detached: true, status: "running" });
+			expect(node.stopActionId).toBe(stopActionId(job.id));
+			registry.restore([
+				{
+					record: { ...job.snapshot(), id: "J-99" },
+					ring: createRingBuffer({ maxBytes: 1000, maxLines: 10 }),
+				},
+			]);
+			registry.settle(job.id, { exitCode: 1 });
+			node = workspace(renderBashWorkspace(registry.list(), state, VIEW_LIMITS));
+			expect(node.counts).toEqual({ total: 2, running: 0, ended: 1, orphaned: 1 });
+			expect(node.jobs).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({ id: job.id, status: "exited", exitCode: 1 }),
+					expect.objectContaining({ id: "J-99", status: "orphaned", detached: true }),
+				]),
+			);
+			expect(node.stopActionId).toBeUndefined();
+		},
+	);
+
 	it("preserves actual statuses and sorts running first, then newest; counts precede all filters", () => {
 		const { registry, jobs } = fixture(5);
 		registry.settle(jobs[0].id, { exitCode: 0 });
@@ -227,6 +326,7 @@ describe("PiBash registry projection", () => {
 			kill: vi.fn(),
 			ring: createRingBuffer({ maxBytes: 1000, maxLines: 3 }),
 		});
+		job.markDetached();
 		job.ring.append("1%\r2%\r3%\r4%\r\nPassword:");
 		let node = workspace(renderBashWorkspace([job], newBashPanelState(), VIEW_LIMITS));
 		expect(node.output).toBe("2%\n3%\n4%\nPassword:");

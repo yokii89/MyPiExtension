@@ -33,21 +33,31 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-function harness(options: { count?: number; supported?: boolean; role?: "session" | "worker"; noHost?: boolean } = {}) {
+function harness(
+	options: {
+		count?: number;
+		supported?: boolean;
+		role?: "session" | "worker";
+		noHost?: boolean;
+		detached?: boolean;
+	} = {},
+) {
 	let sessionId = "root-a";
 	let clock = 0;
 	const ctx = { sessionManager: { getSessionId: () => sessionId } } as Context;
 	const registry = createJobRegistry({ now: () => clock++ });
 	const killers = Array.from({ length: options.count ?? 1 }, () => vi.fn());
-	const jobs = killers.map((kill, i) =>
-		registry.create({
+	const jobs = killers.map((kill, i) => {
+		const job = registry.create({
 			command: `command ${i}`,
 			mode: "detach",
 			reason: "explicit",
 			kill,
 			ring: createRingBuffer({ maxBytes: 65536, maxLines: 1000 }),
-		}),
-	);
+		});
+		if (options.detached !== false) job.markDetached();
+		return job;
+	});
 	const jobKills = vi.spyOn(registry, "kill");
 	let registryListeners = 0;
 	let ringListeners = 0;
@@ -198,6 +208,52 @@ describe("PiBash desktop lifecycle with injected SDK ports", () => {
 		expect(view.update).toHaveBeenCalledTimes(1);
 	});
 
+	it("samples foreground promotion without exposing its output, subscription or stop action early", async () => {
+		const h = harness({ detached: false });
+		const job = h.jobs[0];
+		job.mode = "long";
+		job.ring.append("foreground output\n");
+		await h.start();
+		const view = h.opened[0];
+		expect(view.options.root).toMatchObject({ jobs: [], counts: { total: 0 } });
+		expect(view.options.actions).toEqual([]);
+		expect(h.listeners()).toEqual({ registry: 1, rings: 0 });
+		await tick();
+		view.update.mockClear();
+		job.ring.append("still foreground\n");
+		await tick();
+		expect(view.update).not.toHaveBeenCalled();
+		select(view, job.id);
+		view.emit({ type: "action", actionId: stopActionId(job.id) });
+		expect(h.jobKills).not.toHaveBeenCalled();
+		job.markDetached();
+		await tick(1250);
+		expect(latest(view).jobs).toMatchObject([{ id: job.id, mode: "long", detached: true }]);
+		expect(latest(view).counts).toEqual({ total: 1, running: 1, ended: 0, orphaned: 0 });
+		expect(latest(view).output).toContain("still foreground");
+		expect(latest(view).stopActionId).toBe(stopActionId(job.id));
+		expect(h.listeners()).toEqual({ registry: 1, rings: 1 });
+		job.ring.append("background output\n");
+		await tick();
+		expect(latest(view).output).toContain("background output");
+		expect(job.consumed).toBeUndefined();
+	});
+
+	it("keeps foreground failures hidden while retaining a detached job that fails before the first frame", async () => {
+		const h = harness({ count: 2, detached: false });
+		h.jobs[0].mode = "finish";
+		h.jobs[1].markDetached();
+		h.registry.settle(h.jobs[0].id, { exitCode: 1 });
+		h.registry.settle(h.jobs[1].id, { exitCode: 1 });
+		await h.start();
+		const view = h.opened[0];
+		expect(latest(view).jobs).toMatchObject([{ id: h.jobs[1].id, status: "exited", exitCode: 1 }]);
+		expect(latest(view).counts).toEqual({ total: 1, running: 0, ended: 1, orphaned: 0 });
+		expect(latest(view).stopActionId).toBeUndefined();
+		expect(h.listeners()).toEqual({ registry: 1, rings: 1 });
+		expect(h.registry.list()).toHaveLength(2);
+	});
+
 	it("coalesces committed lines to four frames/second and samples pending/detach/removal", async () => {
 		const h = harness();
 		await h.start();
@@ -314,6 +370,7 @@ describe("PiBash desktop lifecycle with injected SDK ports", () => {
 			kill: vi.fn(),
 			ring: createRingBuffer({ maxBytes: 1000, maxLines: 10 }),
 		});
+		job.markDetached();
 		complete();
 		await tick(0);
 		const view = h.opened[0];

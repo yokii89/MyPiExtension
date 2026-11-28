@@ -61,9 +61,10 @@ export interface JobRecord {
 	outputLines: number;
 }
 
-/** Registry events. `output` is emitted per committed line, `status` on every transition. */
+/** Registry event payloads for job lifecycle and output changes. */
 export type JobEvent =
 	| { type: "started"; job: JobRecord }
+	| { type: "detached"; job: JobRecord }
 	| { type: "output"; job: JobRecord; line: string }
 	| { type: "settled"; job: JobRecord };
 

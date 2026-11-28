@@ -19,6 +19,7 @@ import {
 	BASH_WORKSPACE_ID,
 	type BashPanelFrame,
 	type BashPanelState,
+	isBashWorkspaceJob,
 	newBashPanelState,
 	renderBashUpgrade,
 	renderBashWorkspace,
@@ -291,7 +292,7 @@ export class BashDesktopPanel {
 	}
 
 	private reconcileRings(binding: PanelBinding, live: LiveBinding): void {
-		const jobs = this.registry.list();
+		const jobs = this.registry.list().filter(isBashWorkspaceJob);
 		const current = new Map(jobs.map((job) => [job.id, job]));
 		for (const [id, entry] of live.rings) {
 			if (current.get(id) !== entry.job) {

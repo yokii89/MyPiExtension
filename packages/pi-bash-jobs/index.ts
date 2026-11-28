@@ -129,6 +129,11 @@ export default function bashJobsExtension(pi: ExtensionAPI): void {
 	});
 
 	registry.onEvent((event) => {
+		if (event.type === "detached") {
+			// The background transition changes what recovery should expose; persist it before execute returns.
+			snapshotNow();
+			return;
+		}
 		if (event.type !== "settled") {
 			if (event.type === "started") schedulePersist();
 			return;

@@ -171,11 +171,20 @@ The extension uses the bundled `@pidesk/view-sdk` 0.7.0 and requires Host capabi
 Terminal Pi continues to use `/bash-jobs` and the existing model tools.
 
 The main session binds the panel after snapshot restore. Its source is the live
-registry and output ring: running jobs appear first, newest first within each group.
-Search covers job ID, label and command across the complete registry before status
-filtering and paging. Pages contain at most 40 jobs and shrink to the actual Host
-budget. Selection stays on the current page. Switching sessions preserves the
-registry’s existing job retention behavior.
+registry and output ring, but only calls that actually yielded to the background
+(`detached: true`) enter PiBash. Services enter immediately; `long` calls enter only
+after their grace window, and `finish` calls enter if the wait policy moves them to
+the background. Foreground calls, including quick failures and `long` calls that
+finish inside the grace window, stay in the normal tool transcript. Once admitted,
+a job remains visible after success, failure or a stop, and restored background
+records remain available under the existing retention policy.
+
+Counts, search, status filters and paging all use that same background-only set;
+the registry still retains foreground calls for the existing tools and execution
+lifecycle. Running jobs appear first, newest first within each group. Search covers
+job ID, label and command before paging. Pages contain at most 40 jobs and shrink
+to the actual Host budget. Selection stays on the current page. Switching sessions
+preserves the registry’s existing job retention behavior.
 
 Output is a recent fragment (at most 200 lines / 16 KiB, reduced further for Host
 budgets), with ANSI escapes removed and the ring’s committed cursor and line

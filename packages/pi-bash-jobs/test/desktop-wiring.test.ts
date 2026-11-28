@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JobRegistry } from "../core/jobs.ts";
 import bashJobsExtension from "../index.ts";
 import { createRingBuffer } from "../infra/ring.ts";
-import { buildSnapshot, saveSnapshot } from "../state/persist.ts";
+import { buildSnapshot, loadSnapshot, saveSnapshot } from "../state/persist.ts";
 import type { JobRecord } from "../types.ts";
 
 const desktop = vi.hoisted(() => ({
@@ -89,6 +89,31 @@ describe("PiBash extension wiring and discovery", () => {
 		expect(h.panel.observed[1][0].status).toBe("running");
 		h.emit("session_shutdown");
 		expect(h.panel.stop).toHaveBeenCalledTimes(1);
+	});
+
+	it("persists a delayed background promotion before the next debounce or shutdown", () => {
+		vi.useFakeTimers();
+		const h = wiring();
+		try {
+			h.emit("session_start");
+			const job = h.panel.registry.create({
+				command: "long-running build",
+				mode: "long",
+				reason: "classified",
+				ring: createRingBuffer({ maxBytes: 1000, maxLines: 10 }),
+				kill: vi.fn(),
+			});
+
+			// The create-time debounce writes while this long call is still foreground.
+			vi.advanceTimersByTime(500);
+			expect(loadSnapshot("desktop-test", { env: process.env })[0]?.record.detached).toBe(false);
+
+			job.markDetached();
+			expect(loadSnapshot("desktop-test", { env: process.env })[0]?.record.detached).toBe(true);
+		} finally {
+			h.emit("session_shutdown");
+			vi.useRealTimers();
+		}
 	});
 
 	it("opens only after the original handler restores the saved records", () => {

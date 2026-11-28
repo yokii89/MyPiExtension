@@ -153,7 +153,7 @@ describe("job registry", () => {
 		expect(registry.list().map((job) => job.id)).toEqual([running.id]);
 	});
 
-	it("emits started / settled events and reports line output", () => {
+	it("emits started, detached and settled lifecycle events", () => {
 		const { registry } = makeRegistry();
 		const events: string[] = [];
 		registry.onEvent((event) => {
@@ -166,8 +166,10 @@ describe("job registry", () => {
 			ring: createRingBuffer(limits),
 			kill: () => {},
 		});
+		job.markDetached();
+		job.markDetached();
 		registry.settle(job.id, { exitCode: 0 });
-		expect(events).toEqual(["started", "settled:exited"]);
+		expect(events).toEqual(["started", "detached", "settled:exited"]);
 	});
 
 	it("a throwing subscriber cannot break the registry", () => {

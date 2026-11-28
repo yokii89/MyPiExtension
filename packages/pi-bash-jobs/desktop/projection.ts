@@ -37,6 +37,11 @@ export function newBashPanelState(): BashPanelState {
 	return { query: "", filter: "all", page: 0, visibleIds: new Set(), pageCount: 1 };
 }
 
+/** A mode is intent; only a call that actually yielded belongs in the background workspace. */
+export function isBashWorkspaceJob(job: Pick<Job, "detached">): boolean {
+	return job.detached === true;
+}
+
 /** Prefix clipping for metadata; output uses suffix clipping. Both preserve UTF-8 code points. */
 export function clipUtf8(value: string, maxBytes: number): string {
 	const bytes = Buffer.from(value);
@@ -179,20 +184,21 @@ function setOutput(root: ViewBashWorkspaceNode, tail: OutputTail, maxBytes: numb
 	root.partial = tail.partial;
 }
 
-/** Filter the entire registry before packing pages. Never pin selection from another page. */
+/** Admit background jobs before counting, searching or paging. Never pin selection from another page. */
 export function renderBashWorkspace(jobs: readonly Job[], state: BashPanelState, limits: ViewLimits): BashPanelFrame {
 	const { fits, maxBytes } = budget(limits);
 	const fallback = () =>
 		diagnostic(state, limits, "Host 协议预算不足，无法显示 PiBash 工作区；请提高节点、选项或消息预算。");
 	state.query = clipUtf8(state.query, Math.min(MAX_QUERY_BYTES, limits.maxStringBytes));
+	const backgroundJobs = jobs.filter(isBashWorkspaceJob);
 	const counts = {
-		total: jobs.length,
-		running: jobs.filter((job) => job.status === "running").length,
-		ended: jobs.filter((job) => job.status === "exited" || job.status === "killed").length,
-		orphaned: jobs.filter((job) => job.status === "orphaned").length,
+		total: backgroundJobs.length,
+		running: backgroundJobs.filter((job) => job.status === "running").length,
+		ended: backgroundJobs.filter((job) => job.status === "exited" || job.status === "killed").length,
+		orphaned: backgroundJobs.filter((job) => job.status === "orphaned").length,
 	};
 	const query = state.query.trim().toLowerCase();
-	const matched = jobs
+	const matched = backgroundJobs
 		.filter((job) => {
 			const inFilter =
 				state.filter === "all" ||
