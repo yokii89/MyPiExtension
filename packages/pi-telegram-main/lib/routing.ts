@@ -434,6 +434,8 @@ export interface TelegramInboundRouteRuntimeDeps<
 	getMessageOwnership?: Updates.TelegramMessageOwnershipLookup;
 	getTargetOwnership?: Updates.TelegramTargetOwnershipLookup;
 	recordMessageOwnership?: Updates.TelegramMessageOwnershipRecorder;
+	/** Read-only desktop observation; the observer owns its authorization filter. */
+	observeUpdate?: (update: { message?: TMessage; edited_message?: TMessage }) => void;
 	getLiveThreadTargets?: () => Queue.TelegramQueueTarget[];
 	getLocalThreadLabelForTarget?: (target: Queue.TelegramQueueTarget) => string | undefined;
 	getCurrentLeaderEpoch?: () => number | string | undefined;
@@ -1620,7 +1622,7 @@ export function createTelegramInboundRouteRuntime<
 		deps.updateStatus(ctx);
 		requestDispatchNextQueuedTelegramTurn(ctx);
 	};
-	return Updates.createTelegramPairedUpdateRuntime<TContext, TUpdate>({
+	const updateRuntime = Updates.createTelegramPairedUpdateRuntime<TContext, TUpdate>({
 		getAllowedUserId: deps.configStore.getAllowedUserId,
 		getCurrentInstanceId: deps.getCurrentInstanceId,
 		getMessageOwnership: deps.getMessageOwnership,
@@ -1965,6 +1967,17 @@ export function createTelegramInboundRouteRuntime<
 			return;
 		},
 	});
+	return {
+		...updateRuntime,
+		handleUpdate(update, ctx) {
+			try {
+				deps.observeUpdate?.(update);
+			} catch (error) {
+				deps.recordRuntimeEvent?.("desktop-panel", error, { phase: "observe" });
+			}
+			return updateRuntime.handleUpdate(update, ctx);
+		},
+	};
 }
 
 // --- Assistant Output Delivery Authority ---

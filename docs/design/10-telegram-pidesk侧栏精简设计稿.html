@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="Telegram · PiDesk 按对话线程查看用户消息的交互设计原型。">
+  <title>Telegram · PiDesk 对话线程</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --canvas: #151619; --rail: #191a1e; --workspace: #17181b; --surface: #1d1f23;
+      --raised: #24262b; --hover: #2b2e34; --terminal: #181a1d; --line: #292b30;
+      --border: #34373e; --text: #e8eaf0; --muted: #a4a9b5; --subtle: #777e8c;
+      --accent: #8eafff; --accent-bg: #8eafff12; --green: #80c9a6; --selection: #8eafff27;
+      --shadow: 0 15px 46px #0003;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      --mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+    }
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --canvas: #eef0f4; --rail: #e9ebef; --workspace: #f3f4f7; --surface: #fff;
+      --raised: #f5f6f8; --hover: #e9edf3; --terminal: #fafbfc; --line: #e6e8ed;
+      --border: #d9dde5; --text: #282e39; --muted: #616b7b; --subtle: #808b9d;
+      --accent: #446bc2; --accent-bg: #446bc20d; --green: #247a55; --selection: #446bc21e;
+      --shadow: 0 15px 46px #20304a17;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    ::selection { background: var(--selection); }
+    body { margin: 0; min-width: 330px; height: 100dvh; overflow: hidden; background: var(--canvas); color: var(--text); font: 13px/1.6 var(--sans); }
+    button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+    .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+    .mono { font-family: var(--mono); }
+    .app { height: 100dvh; min-height: 480px; display: grid; grid-template-columns: 58px minmax(0, 1fr) 356px; grid-template-rows: 54px minmax(0, 1fr); }
+    .rail { grid-column: 1; grid-row: 1 / 3; display: flex; align-items: center; flex-direction: column; padding: 15px 9px; border-right: 1px solid var(--line); background: var(--rail); }
+    .brand { width: 35px; height: 35px; display: grid; place-items: center; color: var(--text); }
+    .rail-line { width: 22px; height: 1px; background: var(--border); margin: 19px 0 15px; }
+    .rail-item { width: 36px; height: 36px; display: grid; place-items: center; margin-bottom: 7px; color: var(--subtle); border: 1px solid transparent; border-radius: 9px; background: transparent; }
+    .rail-item:hover { background: var(--hover); }
+    .rail-item.selected { color: var(--accent); background: var(--raised); border-color: var(--border); }
+    .rail-bottom { margin-top: auto; color: var(--subtle); font: 9px var(--mono); writing-mode: vertical-rl; letter-spacing: 1px; }
+    .topbar { grid-column: 2 / 4; grid-row: 1; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 0 17px; border-bottom: 1px solid var(--line); background: var(--workspace); }
+    .crumbs { display: flex; align-items: center; gap: 9px; min-width: 0; color: var(--subtle); font-size: 11px; }
+    .crumbs strong { color: var(--muted); font-weight: 500; }
+    .crumb-divider { color: var(--border); }
+    .preview-tag { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; margin-left: 7px; color: var(--subtle); font-size: 10px; }
+    .preview-tag::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: #e2bb7c; }
+    .top-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+    .prototype-note { color: var(--subtle); font-size: 9px; white-space: nowrap; }
+    .icon-button { width: 29px; height: 29px; display: inline-grid; place-items: center; flex: none; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); }
+    .icon-button:hover { background: var(--hover); color: var(--text); }
+    .icon-button svg { width: 15px; height: 15px; }
+    .workspace { grid-column: 2; grid-row: 2; min-width: 0; overflow: hidden; padding: 30px clamp(20px, 5vw, 72px); background: var(--workspace); }
+    .editor-head { display: flex; align-items: center; justify-content: space-between; color: var(--subtle); font-size: 10px; }
+    .editor-rule { height: 1px; margin: 15px 0 22px; background: var(--line); }
+    .editor-skeleton { max-width: 650px; margin: 0 auto; opacity: .52; }
+    .fake-title { font-size: 19px; font-weight: 550; letter-spacing: -.3px; color: var(--muted); }
+    .fake-copy { max-width: 420px; margin: 9px 0 24px; color: var(--subtle); font-size: 11px; }
+    .fake-code { display: grid; gap: 13px; padding: 17px 19px; border: 1px solid var(--line); border-radius: 9px; background: var(--terminal); }
+    .code-line { display: flex; gap: 17px; align-items: center; color: var(--subtle); font: 10px/1.7 var(--mono); }
+    .code-num { color: var(--border); user-select: none; }
+    .code-blue { color: var(--accent); } .code-green { color: var(--green); } .code-purple { color: #bea3e7; }
+    .code-bar { height: 5px; max-width: 88%; border-radius: 3px; background: var(--raised); }
+    .code-bar.short { max-width: 37%; }.code-bar.mid { max-width: 61%; }
+    .center-note { margin-top: 25px; color: var(--subtle); font-size: 10px; text-align: center; }
+
+    .telegram { grid-column: 3; grid-row: 2; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--surface); box-shadow: -9px 0 24px #0000000a; }
+    .panel-head { display: flex; align-items: center; gap: 10px; flex: none; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+    .tg-mark { width: 29px; height: 29px; display: grid; place-items: center; flex: none; border-radius: 8px; background: #2687d11b; color: #57a9ed; }
+    .tg-mark svg { width: 16px; height: 16px; }
+    .panel-title { min-width: 0; flex: 1; font-size: 13px; font-weight: 550; letter-spacing: -.1px; }
+    .panel-scroll { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+
+    .thread-list-head { display: flex; align-items: center; justify-content: space-between; padding: 15px 16px 9px; }
+    .thread-list-title { color: var(--subtle); font-size: 9px; }
+    .thread-list-hint { color: var(--subtle); font-size: 8px; }
+    .thread-list { display: grid; gap: 2px; padding: 0 8px 12px; }
+    .thread-choice { width: 100%; display: flex; align-items: flex-start; gap: 10px; padding: 11px 9px; border: 1px solid transparent; border-radius: 7px; background: transparent; text-align: left; }
+    .thread-choice:hover { background: var(--raised); }
+    .thread-choice[aria-current="true"] { border-color: var(--border); background: var(--accent-bg); }
+    .thread-avatar { width: 30px; height: 30px; display: grid; place-items: center; flex: none; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); color: var(--muted); font: 10px var(--mono); }
+    .thread-choice[aria-current="true"] .thread-avatar { border-color: color-mix(in srgb, var(--accent) 37%, var(--border)); color: var(--accent); }
+    .thread-choice-body { min-width: 0; flex: 1; }
+    .thread-choice-top { display: flex; align-items: center; gap: 7px; }
+    .thread-name { min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; font-size: 10px; font-weight: 500; }
+    .thread-time { margin-left: auto; color: var(--subtle); font: 8px var(--mono); white-space: nowrap; }
+    .thread-preview { display: -webkit-box; overflow: hidden; margin-top: 4px; color: var(--muted); font-size: 9px; line-height: 1.65; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+    .thread-rule { height: 1px; margin: 0 16px; background: var(--line); }
+
+    .conversation { display: flex; flex-direction: column; min-height: 100%; }
+    .conversation-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 9px; min-height: 51px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--surface); }
+    .back-button { width: 27px; height: 27px; display: grid; place-items: center; flex: none; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); }
+    .back-button:hover { background: var(--hover); color: var(--text); }
+    .back-button svg { width: 14px; height: 14px; transform: rotate(180deg); }
+    .conversation-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 550; }
+    .message-feed { display: grid; align-content: start; gap: 11px; padding: 15px 14px 22px; }
+    .message-date { justify-self: center; margin: 2px 0 3px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--terminal); color: var(--subtle); font-size: 8px; }
+    .user-message { width: fit-content; max-width: 94%; padding: 9px 10px 7px; border: 1px solid color-mix(in srgb, var(--accent) 16%, var(--border)); border-radius: 9px 9px 9px 3px; background: var(--accent-bg); }
+    .message-text { overflow-wrap: anywhere; color: var(--text); font-size: 10px; line-height: 1.8; white-space: pre-wrap; }
+    .message-time { margin-top: 3px; color: var(--subtle); font: 8px var(--mono); text-align: right; }
+    .empty-state { display: grid; min-height: 220px; place-content: center; justify-items: center; gap: 7px; padding: 22px; color: var(--subtle); text-align: center; }
+    .empty-state svg { width: 22px; height: 22px; margin-bottom: 4px; }
+    .empty-state strong { color: var(--muted); font-size: 11px; font-weight: 500; }
+    .empty-state span { font-size: 9px; }
+
+    .toast { position: fixed; right: 375px; bottom: 17px; z-index: 5; padding: 8px 12px; border: 1px solid var(--border); border-radius: 7px; background: var(--raised); box-shadow: var(--shadow); color: var(--text); font-size: 10px; opacity: 0; pointer-events: none; transform: translateY(5px); transition: opacity .16s, transform .16s; }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .token-dialog { width: min(400px, calc(100vw - 30px)); padding: 20px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+    .token-dialog::backdrop { background: #080b1266; backdrop-filter: blur(3px); }
+    .token-dialog h2 { margin: 0; font-size: 14px; font-weight: 550; }
+    .token-dialog p { margin: 8px 0 0; color: var(--muted); font-size: 10px; line-height: 1.8; }
+    .token-label { display: block; margin-top: 16px; color: var(--muted); font-size: 10px; }
+    .token-field { display: flex; align-items: center; gap: 5px; margin-top: 5px; padding: 0 5px 0 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--terminal); }
+    .token-field:focus-within { border-color: var(--accent); }
+    .token-field input { width: 100%; min-width: 0; height: 35px; border: 0; outline: 0; background: transparent; color: var(--text); font: 10px var(--mono); }
+    .token-field input::placeholder { color: var(--subtle); font-family: var(--sans); }
+    .token-note { margin-top: 8px !important; color: var(--subtle) !important; font-size: 9px !important; }
+    .token-demo-warning { margin-top: 12px !important; padding: 8px 9px; border: 1px solid color-mix(in srgb, #e2bb7c 27%, transparent); border-radius: 6px; background: color-mix(in srgb, #e2bb7c 9%, transparent); color: #e2bb7c !important; font-size: 9px !important; }
+    .token-error { min-height: 15px; margin-top: 5px; color: #ec939e; font-size: 9px; }
+    .token-error.success { color: var(--green); }
+    .token-actions { display: flex; justify-content: flex-end; gap: 7px; margin-top: 17px; }
+    .token-actions button { padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--raised); font-size: 10px; }
+    .token-actions button:hover { background: var(--hover); }
+    .token-actions .primary { border-color: var(--accent); background: var(--accent); color: #151a24; font-weight: 550; }
+    [data-theme="light"] .token-actions .primary { color: white; }
+    @media (max-width: 850px) {
+      .app { grid-template-columns: 50px minmax(0, 1fr) 330px; }
+      .workspace { padding: 25px 20px; }
+      .prototype-note { display: none; }
+    }
+    @media (max-width: 620px) {
+      body { min-width: 330px; overflow: auto; }
+      .app { height: 100dvh; min-height: 450px; grid-template-columns: 0 minmax(0, 1fr); grid-template-rows: 47px minmax(0, 1fr); }
+      .rail, .workspace { display: none; }
+      .topbar { grid-column: 2; grid-row: 1; padding: 0 12px; }
+      .crumbs { font-size: 10px; }
+      .crumbs > .crumb-divider:first-of-type, .crumbs > span:not(.crumb-divider) { display: none; }
+      .telegram { grid-column: 2; grid-row: 2; border-left: 0; }
+      .toast { right: 12px; bottom: 13px; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+  </style>
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></symbol>
+    <symbol id="i-message" viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.7-.9L4 20l1.8-4.2a7.5 7.5 0 1 1 14.2-4.3Z"/><path d="m8.5 12 2.2 2 4.8-5"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="m21 3-7.2 18-3.7-7.1L3 10.2 21 3Z"/><path d="M10.1 13.9 21 3"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1a1.7 1.7 0 0 1-2.4 2.4l-.1-.1a1.7 1.7 0 0 0-2.9 1.2v.2a1.7 1.7 0 0 1-3.4 0v-.2a1.7 1.7 0 0 0-2.9-1.2l-.1.1a1.7 1.7 0 0 1-2.4-2.4l.1-.1a1.7 1.7 0 0 0-1.2-2.9H4a1.7 1.7 0 0 1 0-3.4h.2a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a1.7 1.7 0 0 1 2.4-2.4l.1.1a1.7 1.7 0 0 0 2.9-1.2V2a1.7 1.7 0 0 1 3.4 0v.2a1.7 1.7 0 0 0 2.9 1.2l.1-.1a1.7 1.7 0 0 1 2.4 2.4l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.2a1.7 1.7 0 0 1 0 3.4h-.2a1.7 1.7 0 0 0-1.2 2.9Z"/></symbol>
+  </svg>
+
+  <div class="app">
+    <nav class="rail" aria-label="PiDesk"><div class="brand" aria-label="PiDesk"><svg aria-hidden="true"><use href="#i-grid"/></svg></div><div class="rail-line"></div><button class="rail-item" aria-label="工作区"><svg aria-hidden="true"><use href="#i-grid"/></svg></button><button class="rail-item selected" aria-label="Telegram"><svg aria-hidden="true"><use href="#i-message"/></svg></button><div class="rail-bottom">PIDESK</div></nav>
+    <header class="topbar">
+      <div class="crumbs"><strong>PiDesk</strong><span class="crumb-divider">/</span><span>Extensions</span><span class="crumb-divider">/</span><strong>Telegram</strong></div>
+      <span class="preview-tag">交互原型</span>
+      <div class="top-actions"><span class="prototype-note">使用模拟消息 · 不连接 Telegram</span><button class="icon-button" id="theme-toggle" type="button" aria-label="切换浅色主题" title="切换主题"><svg aria-hidden="true"><use href="#i-sun"/></svg></button></div>
+    </header>
+
+    <main class="workspace" aria-hidden="true">
+      <div class="editor-head"><span>当前会话</span><span class="mono">~/project</span></div><div class="editor-rule"></div>
+      <div class="editor-skeleton"><div class="fake-title">Welcome back.</div><p class="fake-copy">Your workspace stays quietly in the background. The companion panel keeps Telegram messages together by conversation thread.</p>
+        <div class="fake-code"><div class="code-line"><span class="code-num">01</span><span><span class="code-purple">const</span> session = <span class="code-blue">await</span> pi.<span class="code-green">open</span>();</span></div><div class="code-line"><span class="code-num">02</span><span class="code-bar mid"></span></div><div class="code-line"><span class="code-num">03</span><span class="code-bar short"></span></div><div class="code-line"><span class="code-num">04</span><span><span class="code-purple">if</span> (session.connected) {</span></div><div class="code-line"><span class="code-num">05</span><span class="code-bar"></span></div><div class="code-line"><span class="code-num">06</span><span class="code-bar mid"></span></div><div class="code-line"><span class="code-num">07</span><span>}</span></div></div>
+        <div class="center-note">PiDesk · Context sidebar</div>
+      </div>
+    </main>
+
+    <aside class="telegram" aria-label="Telegram 用户消息">
+      <header class="panel-head"><div class="tg-mark"><svg aria-hidden="true"><use href="#i-send"/></svg></div><div class="panel-title">Telegram</div><button class="icon-button" id="config-open" type="button" aria-label="配置 Telegram Bot Token" title="配置 Telegram Bot Token"><svg aria-hidden="true"><use href="#i-settings"/></svg></button></header>
+      <div class="panel-scroll">
+        <section id="thread-list-view" aria-label="对话线程">
+          <div class="thread-list-head"><span class="thread-list-title">对话线程</span><span class="thread-list-hint">按线程查看收到的消息</span></div>
+          <div class="thread-list" role="list">
+            <button class="thread-choice" type="button" data-thread="orbit" aria-current="false" aria-label="Orbit：最新消息，帮我整理一下这周的 API 兼容性变更">
+              <span class="thread-avatar" aria-hidden="true">O</span><span class="thread-choice-body"><span class="thread-choice-top"><span class="thread-name">Orbit</span><time class="thread-time">14:32</time></span><span class="thread-preview">帮我整理一下这周的 API 兼容性变更，列出最需要关注的三项。</span></span>
+            </button>
+            <button class="thread-choice" type="button" data-thread="maple" aria-current="false" aria-label="Maple：最新消息，确认一下上次的测试结果">
+              <span class="thread-avatar" aria-hidden="true">M</span><span class="thread-choice-body"><span class="thread-choice-top"><span class="thread-name">Maple</span><time class="thread-time">13:58</time></span><span class="thread-preview">确认一下上次的测试结果；如果有遗漏，再补一轮边界用例。</span></span>
+            </button>
+            <button class="thread-choice" type="button" data-thread="delta" aria-current="false" aria-label="Delta：最新消息，先比较两种方案，不需要改代码">
+              <span class="thread-avatar" aria-hidden="true">D</span><span class="thread-choice-body"><span class="thread-choice-top"><span class="thread-name">Delta</span><time class="thread-time">12:41</time></span><span class="thread-preview">先比较两种迁移方案的风险，这一步不需要改代码。</span></span>
+            </button>
+            <button class="thread-choice" type="button" data-thread="sage" aria-current="false" aria-label="Sage：最新消息，帮我把发布说明压缩成简短列表">
+              <span class="thread-avatar" aria-hidden="true">S</span><span class="thread-choice-body"><span class="thread-choice-top"><span class="thread-name">Sage</span><time class="thread-time">11:06</time></span><span class="thread-preview">帮我把发布说明压缩成简短列表，保留用户能感知的变化。</span></span>
+            </button>
+          </div>
+        </section>
+
+        <section class="conversation" id="conversation-view" aria-label="线程内的用户消息" hidden>
+          <header class="conversation-head"><button class="back-button" id="back-to-threads" type="button" aria-label="返回线程列表"><svg aria-hidden="true"><use href="#i-chevron"/></svg></button><div class="conversation-name" id="conversation-name"></div></header>
+          <div class="message-feed" id="message-feed" aria-live="polite"></div>
+        </section>
+      </div>
+    </aside>
+  </div>
+
+  <dialog class="token-dialog" id="token-dialog" aria-labelledby="token-title">
+    <h2 id="token-title">配置 Telegram Bot Token</h2>
+    <p>粘贴从 <span class="mono">@BotFather</span> 获取的 Bot Token。正式接入时，扩展会先通过 Telegram Bot API 验证，再保存配置。</p>
+    <form id="token-form" autocomplete="off">
+      <label class="token-label" for="token-input">Bot Token</label>
+      <div class="token-field"><input id="token-input" type="password" name="bot-token" placeholder="例如 123456789:••••••••••••" autocomplete="new-password" spellcheck="false" required><button class="icon-button" id="token-visibility" type="button" aria-label="显示 Token" title="显示 Token">显</button></div>
+      <div class="token-error" id="token-error" role="status" aria-live="polite"></div>
+      <p class="token-note">Telegram API 地址使用内置默认值；当前不支持自定义 API 地址。</p>
+      <p class="token-demo-warning">原型演示：Token 不会发送到 Telegram API，也不会保存。</p>
+      <div class="token-actions"><button type="button" id="token-cancel">取消</button><button class="primary" type="submit">模拟验证 Token</button></div>
+    </form>
+  </dialog>
+
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const listView = document.querySelector('#thread-list-view');
+      const conversationView = document.querySelector('#conversation-view');
+      const feed = document.querySelector('#message-feed');
+      const title = document.querySelector('#conversation-name');
+      const tokenDialog = document.querySelector('#token-dialog');
+      const tokenInput = document.querySelector('#token-input');
+      const threads = {
+        orbit: {
+          name: 'Orbit',
+          messages: [
+            ['14:21', '看一下这周的 API 兼容性变更，先帮我总结一下影响范围。'],
+            ['14:25', '重点关注 Node 22 的变化，以及对现有扩展的影响。'],
+            ['14:32', '再列出最需要关注的三项，暂时不要直接改代码。'],
+          ],
+        },
+        maple: {
+          name: 'Maple',
+          messages: [
+            ['13:44', '帮我检查一下这轮测试结果。'],
+            ['13:58', '确认一下上次的测试结果；如果有遗漏，再补一轮边界用例。'],
+          ],
+        },
+        delta: {
+          name: 'Delta',
+          messages: [
+            ['12:41', '先比较两种迁移方案的风险，这一步不需要改代码。'],
+          ],
+        },
+        sage: {
+          name: 'Sage',
+          messages: [
+            ['10:53', '请把发布说明里重复的项目合并一下。'],
+            ['11:06', '帮我把发布说明压缩成简短列表，保留用户能感知的变化。'],
+          ],
+        },
+      };
+
+      function openThread(id) {
+        const thread = threads[id];
+        if (!thread) return;
+        title.textContent = thread.name;
+        feed.replaceChildren();
+        const date = document.createElement('div');
+        date.className = 'message-date';
+        date.textContent = '今天';
+        feed.append(date);
+        for (const [time, content] of thread.messages) {
+          const message = document.createElement('article');
+          message.className = 'user-message';
+          const text = document.createElement('div');
+          text.className = 'message-text';
+          text.textContent = content;
+          const stamp = document.createElement('time');
+          stamp.className = 'message-time';
+          stamp.textContent = time;
+          message.append(text, stamp);
+          feed.append(message);
+        }
+        listView.hidden = true;
+        conversationView.hidden = false;
+        feed.scrollTop = feed.scrollHeight;
+        document.querySelector('#back-to-threads').focus({ preventScroll: true });
+      }
+
+      document.querySelectorAll('[data-thread]').forEach((button) => {
+        button.addEventListener('click', () => openThread(button.dataset.thread));
+      });
+      document.querySelector('#back-to-threads').addEventListener('click', () => {
+        conversationView.hidden = true;
+        listView.hidden = false;
+        const selected = document.querySelector('[data-thread][aria-current="true"]') || document.querySelector('[data-thread]');
+        selected.focus({ preventScroll: true });
+      });
+      document.querySelectorAll('[data-thread]').forEach((button) => {
+        button.addEventListener('click', () => {
+          document.querySelectorAll('[data-thread]').forEach((item) => item.setAttribute('aria-current', String(item === button)));
+        });
+      });
+      document.querySelector('#config-open').addEventListener('click', () => {
+        const status = document.querySelector('#token-error');
+        status.textContent = '';
+        status.classList.remove('success');
+        tokenDialog.showModal();
+        tokenInput.focus();
+      });
+      document.querySelector('#token-cancel').addEventListener('click', () => tokenDialog.close());
+      document.querySelector('#token-visibility').addEventListener('click', (event) => {
+        const button = event.currentTarget;
+        const reveal = tokenInput.type === 'password';
+        tokenInput.type = reveal ? 'text' : 'password';
+        button.textContent = reveal ? '隐' : '显';
+        button.setAttribute('aria-label', `${reveal ? '隐藏' : '显示'} Token`);
+        button.title = `${reveal ? '隐藏' : '显示'} Token`;
+      });
+      document.querySelector('#token-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        const token = tokenInput.value.trim();
+        if (!/^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(token)) {
+          const status = document.querySelector('#token-error');
+          status.classList.remove('success');
+          status.textContent = 'Token 格式似乎不正确，请检查后重试。';
+          tokenInput.focus();
+          return;
+        }
+        tokenInput.value = '';
+        const status = document.querySelector('#token-error');
+        status.classList.add('success');
+        status.textContent = '格式检查通过（仅演示）。未调用 API，Token 未保存。';
+      });
+
+      document.querySelector('#theme-toggle').addEventListener('click', () => {
+        root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+        const light = root.dataset.theme === 'light';
+        const button = document.querySelector('#theme-toggle');
+        button.setAttribute('aria-label', `切换${light ? '深色' : '浅色'}主题`);
+        button.title = `切换到${light ? '深色' : '浅色'}主题`;
+        button.querySelector('use').setAttribute('href', light ? '#i-moon' : '#i-sun');
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -37,6 +37,7 @@
   },
   "files": [
     "index.ts",
+    "index.pidesk.json",
     "api/",
     "lib/",
     "scripts/",
@@ -72,7 +73,7 @@
         {
           "id": "telegram-bridge",
           "title": "Telegram",
-          "description": "Bridge 连接态、队列、Threads 与 runtime 事件（观察与控制面板）",
+          "description": "按对话线程查看收到的 Telegram 用户消息",
           "icon": "puzzle-piece",
           "accent": "default",
           "activation": "onSessionView"

@@ -16,6 +16,7 @@ import * as CommandTemplates from "./lib/command-templates.ts";
 import * as Commands from "./lib/commands.ts";
 import * as Config from "./lib/config.ts";
 import * as Delivery from "./lib/delivery.ts";
+import * as DesktopInbox from "./lib/desktop-inbox.ts";
 import * as DesktopPanel from "./lib/desktop-panel.ts";
 import * as DesktopPanelSdk from "./lib/desktop-panel-sdk.ts";
 import * as Inbound from "./lib/inbound.ts";
@@ -39,6 +40,7 @@ import * as Replies from "./lib/replies.ts";
 import * as Routing from "./lib/routing.ts";
 import * as Runtime from "./lib/runtime.ts";
 import * as Sections from "./lib/sections.ts";
+import * as Setup from "./lib/setup.ts";
 import * as Spawn from "./lib/spawn.ts";
 import * as Status from "./lib/status.ts";
 import * as Sync from "./lib/sync.ts";
@@ -273,31 +275,40 @@ export default function (pi: Pi.ExtensionAPI) {
 
 	// --- Desktop panel ---
 	//
-	// Resident right-side panel: opened by /telegram-connect, refreshed on a frame
-	// budget, torn down by /telegram-disconnect or by dismissing the tab. The
-	// projection is pull-only over live stores, so it needs no new event plumbing.
-	// Headless pi gets `open() === false` and every call is a silent no-op.
-	//
-	// Action handlers run outside a command, so the runtime borrows the current
-	// session context through `getSessionContext` (the lock runtime needs a real
-	// ctx; it cannot be synthesized). While none is bound the panel stays a
-	// read-only view and `connect` is refused.
+	// Native sidebar inbox observes the existing inbound path, including bus
+	// forwards. Token configuration reuses the guarded setup/validation flow;
+	// credentials never enter the desktop projection or its event values.
+	const desktopInbox = DesktopInbox.createTelegramInboxRuntime({
+		getConfig: configStore.get,
+		getActiveProfileName: configStore.getActiveProfileName,
+	});
+	const configureDesktopTelegram = Setup.createTelegramSetupPromptRuntime({
+		getConfig: configStore.get,
+		isContextActive: telegramSessionContextStore.isCurrent,
+		getScopeKey: configStore.getActiveProfileName,
+		setConfig: configStore.set,
+		setupGuard: setup,
+		getMe: TelegramApi.fetchTelegramBotIdentity,
+		persistConfig: (config) => persistTelegramConfigWithSync(config),
+		startPolling: async (ctx: Pi.ExtensionContext) => {
+			const result = await lockedPollingRuntime.start(ctx);
+			void topicTitleSync.sync(Pi.getExtensionSessionName(pi));
+			return result;
+		},
+		updateStatus: statusRuntime.updateStatus,
+		recordRuntimeEvent,
+	});
 	const desktopPanelRuntime = DesktopPanel.createTelegramPanelRuntime<Pi.ExtensionContext>({
 		source: {
 			getStatusState: statusRuntime.getStatusState,
 			listThreads: threadStore.list,
-			listQueuedItems: () => Queue.describeTelegramQueueItems(telegramQueueStore.getQueuedItems()),
+			getInbox: desktopInbox.getSnapshot,
 		},
 		getSessionContext: telegramSessionContextStore.get,
 		actions: {
-			connect: async (ctx) => {
-				await lockedPollingRuntime.start(ctx, { forceFreshLeaderThread: true });
+			configure: async (ctx) => {
+				await configureDesktopTelegram(ctx);
 			},
-			disconnect: async () => {
-				await disconnectTelegramAndDeleteCurrentThread();
-			},
-			// 投影是拉取式的：动作结束后 runtime 自己会推一帧，这里无需额外工作。
-			refresh: () => undefined,
 		},
 		sdk: DesktopPanelSdk.createTelegramPanelSdk(),
 		recordRuntimeEvent,
@@ -365,6 +376,13 @@ export default function (pi: Pi.ExtensionAPI) {
 		deleteMessage: deleteTelegramMessage,
 		prepareTempDir,
 	} = telegramApiRuntime;
+	const topicTitleSync = Threads.createTelegramTopicTitleSyncRuntime({
+		getTarget: () => telegramBusFollowerRegistrationState.getTarget() ?? telegramBusLeaderState.getTarget(),
+		getIdentity: getCurrentInstanceThreadIdentity,
+		transport: telegramTransportStampRuntime,
+		callApi: callTelegramApi,
+		recordRuntimeEvent,
+	});
 
 	// --- Message Delivery ---
 
@@ -636,6 +654,7 @@ export default function (pi: Pi.ExtensionAPI) {
 	});
 	const inboundRouteRuntime = Routing.createTelegramInboundRouteRuntime({
 		configStore,
+		observeUpdate: desktopInbox.observeUpdate,
 		callApi: callTelegramApi,
 		getCurrentInstanceId() {
 			return telegramInstanceId;
@@ -890,9 +909,16 @@ export default function (pi: Pi.ExtensionAPI) {
 				result.message ?? (result.ok ? "Telegram bridge connected (auto)." : "Telegram auto-connect failed.");
 			ctx.ui.notify(message, result.ok ? "info" : "warning");
 		},
-		startPolling: threadAwarePollingPorts.startPolling,
+		startPolling: async (ctx, options) => {
+			await threadAwarePollingPorts.startPolling(ctx, options);
+			void topicTitleSync.sync(Pi.getExtensionSessionName(pi));
+		},
 		stopPolling: threadAwarePollingPorts.stopPolling,
-		registerFollowerWithOwner: threadAwarePollingPorts.registerFollowerWithOwner,
+		registerFollowerWithOwner: async (ctx, owner) => {
+			const registered = await threadAwarePollingPorts.registerFollowerWithOwner(ctx, owner);
+			if (registered) void topicTitleSync.sync(Pi.getExtensionSessionName(pi));
+			return registered;
+		},
 		stopFollowerRegistration: threadAwarePollingPorts.stopFollowerRegistration,
 		updateStatus,
 		recordRuntimeEvent,
@@ -969,6 +995,7 @@ export default function (pi: Pi.ExtensionAPI) {
 		configStore,
 		persistConfig: persistTelegramConfigWithSync,
 		setup,
+		isSessionContextActive: telegramSessionContextStore.isCurrent,
 		activeTurnRuntime,
 		lockedPollingRuntime,
 		stopPolling: disconnectTelegramAndDeleteCurrentThread,
@@ -991,9 +1018,11 @@ export default function (pi: Pi.ExtensionAPI) {
 		recordRuntimeEvent,
 		// 桥起来之后再挂面板（宿主机不支持时静默回落，TUI 行为不变）
 		onConnected: async () => {
+			void topicTitleSync.sync(Pi.getExtensionSessionName(pi));
 			await desktopPanelRuntime.open();
 		},
 		onDisconnected: () => {
+			topicTitleSync.invalidate();
 			desktopPanelRuntime.close();
 		},
 	});
@@ -1053,5 +1082,6 @@ export default function (pi: Pi.ExtensionAPI) {
 		},
 		updateStatus,
 		recordRuntimeEvent,
+		topicTitleSync,
 	});
 }

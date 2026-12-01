@@ -34,6 +34,7 @@ export type TelegramSetupCompletion =
 
 export interface TelegramSetupDeps {
 	hasUI: boolean;
+	isActive?: () => boolean;
 	env: NodeJS.ProcessEnv;
 	config: TelegramSetupConfig;
 	promptInput: (label: string, value: string) => Promise<string | undefined>;
@@ -66,6 +67,8 @@ export interface TelegramSetupGuard {
 export interface TelegramSetupPromptRuntimeDeps<TContext extends TelegramSetupPromptContext> {
 	env?: NodeJS.ProcessEnv;
 	getConfig: () => TelegramSetupConfig;
+	isContextActive?: (ctx: TContext) => boolean;
+	getScopeKey?: () => string | undefined;
 	setConfig: (config: TelegramSetupConfig) => void;
 	setupGuard: TelegramSetupGuard;
 	getMe: TelegramSetupDeps["getMe"];
@@ -110,12 +113,13 @@ export function getTelegramBotTokenPromptSpec(
 
 export async function runTelegramSetup(deps: TelegramSetupDeps): Promise<TelegramSetupCompletion> {
 	if (!deps.hasUI) return { status: "unavailable" };
+	if (deps.isActive?.() === false) return { status: "cancelled" };
 	const tokenPrompt = getTelegramBotTokenPromptSpec(deps.env, deps.config.botToken);
 	const token =
 		tokenPrompt.method === "editor"
 			? await deps.promptEditor("Telegram bot token", tokenPrompt.value)
 			: await deps.promptInput("Telegram bot token", tokenPrompt.value);
-	if (!token) return { status: "cancelled" };
+	if (!token || deps.isActive?.() === false) return { status: "cancelled" };
 	const nextConfig: TelegramSetupConfig = {
 		...deps.config,
 		botToken: token.trim(),
@@ -124,10 +128,12 @@ export async function runTelegramSetup(deps: TelegramSetupDeps): Promise<Telegra
 	try {
 		data = await deps.getMe(nextConfig.botToken ?? "");
 	} catch (error) {
+		if (deps.isActive?.() === false) return { status: "cancelled" };
 		const message = error instanceof Error ? error.message : String(error);
 		deps.notify(`Telegram API check failed: ${message}`, "error");
 		return { status: "validation-failed" };
 	}
+	if (deps.isActive?.() === false) return { status: "cancelled" };
 	if (!data.ok || !data.result) {
 		deps.notify(data.description || "Invalid Telegram bot token", "error");
 		return { status: "validation-failed" };
@@ -135,17 +141,20 @@ export async function runTelegramSetup(deps: TelegramSetupDeps): Promise<Telegra
 	nextConfig.botId = data.result.id;
 	nextConfig.botUsername = data.result.username;
 	await deps.persistConfig(nextConfig);
+	if (deps.isActive?.() === false) return { status: "cancelled" };
 	deps.notify(`Telegram bot connected: @${nextConfig.botUsername ?? "unknown"}`, "info");
 	deps.notify("Send /start to your bot in Telegram to pair this extension with your account.", "info");
 	let startResult: unknown;
 	try {
 		startResult = await deps.startPolling();
 	} catch (error) {
+		if (deps.isActive?.() === false) return { status: "cancelled" };
 		const message = error instanceof Error ? error.message : String(error);
 		deps.notify(`Telegram polling failed: ${message}`, "error");
 		deps.updateStatus();
 		return { status: "polling-failed", config: nextConfig };
 	}
+	if (deps.isActive?.() === false) return { status: "cancelled" };
 	if (isTelegramPollingStartResult(startResult) && startResult.message) {
 		deps.notify(startResult.message, startResult.ok ? "info" : "error");
 	}
@@ -162,9 +171,12 @@ export function createTelegramSetupPromptRuntime<TContext extends TelegramSetupP
 	return async (ctx: TContext): Promise<TelegramSetupCompletion> => {
 		if (!ctx.hasUI) return { status: "unavailable" };
 		if (!deps.setupGuard.start()) return { status: "busy" };
+		const scopeKey = deps.getScopeKey?.();
+		const isActive = () => deps.isContextActive?.(ctx) !== false && deps.getScopeKey?.() === scopeKey;
 		try {
 			return await runTelegramSetup({
 				hasUI: ctx.hasUI,
+				isActive,
 				env: deps.env ?? process.env,
 				config: deps.getConfig(),
 				promptInput: (label, value) => ctx.ui.input(label, value),
@@ -176,7 +188,7 @@ export function createTelegramSetupPromptRuntime<TContext extends TelegramSetupP
 					try {
 						await deps.persistConfig(config);
 					} catch (error) {
-						deps.setConfig(previousConfig);
+						if (deps.getScopeKey?.() === scopeKey) deps.setConfig(previousConfig);
 						throw error;
 					}
 				},

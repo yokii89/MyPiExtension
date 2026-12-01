@@ -16,6 +16,7 @@ import {
 	getExtensionContextCwd,
 	getExtensionContextMode,
 	getExtensionContextModel,
+	getExtensionSessionName,
 	hasExtensionContextPendingMessages,
 	isExtensionContextIdle,
 	isExtensionContextPassiveRunMode,
@@ -51,6 +52,17 @@ test("Pi context mode helpers feature-detect passive run modes", () => {
 		formatPollingStartBlockedByRunMode({ mode: "json" }),
 		"Telegram polling is unavailable in Pi json mode. Use /telegram-connect from a long-lived Pi session.",
 	);
+});
+
+test("Session names use the Pi receiver and remain optional for older hosts", () => {
+	const api = {
+		name: "我的会话",
+		getSessionName() {
+			return this.name;
+		},
+	};
+	assert.equal(getExtensionSessionName(api), "我的会话");
+	assert.equal(getExtensionSessionName({} as Parameters<typeof getExtensionSessionName>[0]), undefined);
 });
 
 test("Pi API runtime ports bind methods without losing receiver context", async () => {

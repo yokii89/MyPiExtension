@@ -190,6 +190,53 @@ test("Setup prompt runtime stores config before starting polling", async () => {
 	]);
 });
 
+test("Setup cancels after a profile or session changes while its dialog or validation is pending", async () => {
+	for (const stage of ["prompt", "validation", "persist"] as const) {
+		const calls: string[] = [];
+		let scope = "work";
+		let active = true;
+		const runtime = createTelegramSetupPromptRuntime({
+			env: {},
+			getConfig: () => ({}),
+			getScopeKey: () => scope,
+			isContextActive: () => active,
+			setConfig: () => calls.push("set"),
+			setupGuard: { start: () => true, finish: () => calls.push("finish") },
+			getMe: async () => {
+				calls.push("validate");
+				if (stage === "validation") active = false;
+				return { ok: true, result: { id: 7 } };
+			},
+			persistConfig: async () => {
+				calls.push("persist");
+				if (stage === "persist") active = false;
+			},
+			startPolling: () => assert.fail("stale setup must not start transport"),
+			updateStatus: () => assert.fail("stale setup must not update replacement UI"),
+		});
+		const result = await runtime({
+			hasUI: true,
+			ui: {
+				input: async () => {
+					if (stage === "prompt") scope = "personal";
+					return "token";
+				},
+				editor: async () => assert.fail(),
+				notify: () => assert.fail("stale setup must not notify replacement UI"),
+			},
+		});
+		assert.deepEqual(result, { status: "cancelled" });
+		assert.deepEqual(
+			calls,
+			stage === "prompt"
+				? ["finish"]
+				: stage === "validation"
+					? ["validate", "finish"]
+					: ["validate", "set", "persist", "finish"],
+		);
+	}
+});
+
 test("Setup prompt runtime rolls memory back when persistence fails", async () => {
 	const calls: string[] = [];
 	let config: TelegramSetupConfig = { botToken: "previous" };

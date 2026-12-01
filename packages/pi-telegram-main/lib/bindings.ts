@@ -25,6 +25,7 @@ import * as Runtime from "./runtime.ts";
 import * as Setup from "./setup.ts";
 import type * as Status from "./status.ts";
 import * as TelegramApi from "./telegram-api.ts";
+import type * as Threads from "./threads.ts";
 
 type ActivePiModel = NonNullable<Pi.ExtensionContext["model"]>;
 
@@ -81,6 +82,7 @@ interface TelegramCommandsAndToolsBindingDeps {
 	configStore: Config.TelegramConfigStore;
 	persistConfig: (config?: Config.TelegramConfig) => Promise<void>;
 	setup: Setup.TelegramSetupGuard;
+	isSessionContextActive?: (ctx: Pi.ExtensionContext) => boolean;
 	activeTurnRuntime: Queue.TelegramActiveTurnStore<Queue.PendingTelegramTurn>;
 	lockedPollingRuntime: Locks.TelegramLockedPollingRuntime<Pi.ExtensionContext>;
 	stopPolling?: () => Promise<undefined | string>;
@@ -110,6 +112,7 @@ export function registerTelegramCommandsAndTools({
 	configStore,
 	persistConfig,
 	setup,
+	isSessionContextActive,
 	activeTurnRuntime,
 	lockedPollingRuntime,
 	stopPolling,
@@ -150,19 +153,25 @@ export function registerTelegramCommandsAndTools({
 		onConnected,
 		onDisconnected,
 		promptForConfig: async (ctx, profileName) => {
+			let setupProfileName = configStore.getActiveProfileName();
+			const isSetupContextActive = () =>
+				isSessionContextActive?.(ctx) !== false && configStore.getActiveProfileName() === setupProfileName;
+			if (!isSetupContextActive()) return;
 			const nextProfileName = profileName ?? undefined;
 			if (profileName && !Config.isValidTelegramProfileName(profileName)) {
 				ctx.ui.notify(`Invalid Telegram profile name: ${profileName}`, "error");
 				return;
 			}
-			const previousProfileName = configStore.getActiveProfileName();
+			const previousProfileName = setupProfileName;
 			let setupConfigStore = configStore;
 			let persistSetupConfig = persistConfig;
 			if (!profileName) {
 				if (previousProfileName !== nextProfileName) {
 					await (stopPolling ?? lockedPollingRuntime.stop)();
+					if (!isSetupContextActive()) return;
 				}
 				configStore.activateProfile(undefined);
+				setupProfileName = undefined;
 				await onTransportChanged?.();
 			} else {
 				const storedConfig = configStore.getStoredConfig();
@@ -182,19 +191,26 @@ export function registerTelegramCommandsAndTools({
 					try {
 						if (previousProfileName !== profileName) {
 							await (stopPolling ?? lockedPollingRuntime.stop)();
+							if (!isSetupContextActive()) return;
 						}
 						const profile = Config.getTelegramProfileFields(setupConfigStore.get());
 						if (!profile) {
 							throw new Error(`Telegram profile "${profileName}" has no token.`);
 						}
 						await configStore.load();
+						if (!isSetupContextActive()) return;
 						configStore.setProfile(profileName, profile);
 						configStore.activateProfile(profileName);
+						setupProfileName = profileName;
 						await onTransportChanged?.();
+						if (!isSetupContextActive()) return;
 						await persistConfig(configStore.get());
 					} catch (error) {
+						if (!isSetupContextActive()) return;
 						await configStore.load().catch(() => undefined);
+						if (!isSetupContextActive()) return;
 						configStore.activateProfile(previousProfileName);
+						setupProfileName = previousProfileName;
 						await onTransportChanged?.();
 						throw error;
 					}
@@ -202,6 +218,8 @@ export function registerTelegramCommandsAndTools({
 			}
 			const runSetup = Setup.createTelegramSetupPromptRuntime({
 				getConfig: setupConfigStore.get,
+				isContextActive: isSetupContextActive,
+				getScopeKey: setupConfigStore.getActiveProfileName,
 				setConfig: setupConfigStore.set,
 				setupGuard: setup,
 				getMe: TelegramApi.fetchTelegramBotIdentity,
@@ -323,6 +341,7 @@ interface TelegramLifecycleBindingDeps {
 	isTurnTransportActive?: (turn: Queue.PendingTelegramTurn) => boolean;
 	updateStatus: TelegramBridgeStatusUpdater;
 	recordRuntimeEvent: TelegramRuntimeEventRecorder;
+	topicTitleSync?: Threads.TelegramTopicTitleSyncRuntime;
 }
 
 export function registerTelegramLifecycleRuntimeHooks({
@@ -362,6 +381,7 @@ export function registerTelegramLifecycleRuntimeHooks({
 	isTurnTransportActive,
 	updateStatus,
 	recordRuntimeEvent,
+	topicTitleSync,
 }: TelegramLifecycleBindingDeps): void {
 	const agentEndResetter = Runtime.createTelegramAgentEndResetter({
 		abort,
@@ -570,18 +590,26 @@ export function registerTelegramLifecycleRuntimeHooks({
 			activityRuntime.recordInputSource(event.source ?? "unknown");
 		},
 		async onSessionStart(event, ctx) {
+			topicTitleSync?.invalidate();
 			previewRuntime.invalidate();
 			assistantOutputRuntime.start();
 			activityRuntime.onSessionStart?.();
 			await sessionLifecycleRuntime.onSessionStart(event, ctx);
+			if (!isSessionContextActive(ctx)) return;
+			void topicTitleSync?.sync(Pi.getExtensionSessionName(pi));
 			// Catalog 冷态入口：会话就绪即尝试挂面板——
 			// 未连接时显示断开态；无 Host / 无 panel 槽时 open() 软失败，TUI 不变。
 			// 已连接时此处 open 与 onConnected 幂等（同 panelId 顶替）。
 			// 顺序若被打破只会退化成「等下一次 /telegram-connect」，不会显示错会话的状态。
 			void desktopPanel.open();
 		},
+		async onSessionInfoChanged(event, ctx) {
+			if (!isSessionContextActive(ctx)) return;
+			void topicTitleSync?.sync(event.name);
+		},
 		async onSessionShutdown(event, ctx) {
 			if (!isSessionContextActive(ctx)) return;
+			topicTitleSync?.invalidate();
 			agentLifecycleHooks.clearRetainedAgentEnd();
 			activityRuntime.onSessionShutdown();
 			assistantOutputRuntime.stop();

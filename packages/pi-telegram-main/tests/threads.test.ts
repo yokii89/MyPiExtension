@@ -20,6 +20,8 @@ import {
 	createTelegramTopicTargetProvisioner,
 	createTelegramTopicTargetRenamer,
 	createTelegramTopicTargetStore,
+	createTelegramTopicTitleSyncRuntime,
+	editTelegramTopicDisplayTitle,
 	findCurrentTelegramInstanceThreadRecord,
 	getTelegramLeaderSessionHandoff,
 	getTelegramStatePath,
@@ -1095,6 +1097,121 @@ test("Thread store enforces one active target per live instance", () => {
 	assert.equal(store.getByProfileKey("topic:1:10"), undefined);
 	assert.equal(store.getByProfileKey("topic:1:11")?.status, "active");
 	assert.equal(store.getByProfileKey("topic:1:11")?.instanceId, "inst-a");
+});
+
+test("Telegram display-title updates accept localized session names without changing thread identity", async () => {
+	const calls: unknown[] = [];
+	const title = await editTelegramTopicDisplayTitle(
+		async <TResponse>(method: string, body: Record<string, unknown>) => {
+			calls.push({ method, body });
+			return {} as TResponse;
+		},
+		{ chatId: -1001, threadId: 42 },
+		"  我的第一个提示词  ",
+	);
+
+	assert.equal(title, "我的第一个提示词");
+	assert.deepEqual(calls, [
+		{
+			method: "editForumTopic",
+			body: { chat_id: -1001, message_thread_id: 42, name: "我的第一个提示词" },
+		},
+	]);
+});
+
+test("Telegram display-title updates trim at the grapheme boundary and ignore empty names", async () => {
+	const calls: unknown[] = [];
+	const callApi = async <TResponse>(method: string, body: Record<string, unknown>) => {
+		calls.push({ method, body });
+		return {} as TResponse;
+	};
+	const title = await editTelegramTopicDisplayTitle(callApi, { chatId: 7, threadId: 8 }, "👨‍👩‍👧‍👦".repeat(129));
+	assert.equal(title?.match(/👨‍👩‍👧‍👦/gu)?.length, 128);
+	assert.equal(await editTelegramTopicDisplayTitle(callApi, { chatId: 7, threadId: 8 }, " \n\t "), undefined);
+	assert.equal(calls.length, 1);
+});
+
+test("Thread title sync serializes slow edits and lets the newest session name win", async () => {
+	const titles: string[] = [];
+	let release!: () => void;
+	const sync = createTelegramTopicTitleSyncRuntime({
+		getTarget: () => ({ chatId: 7, threadId: 8 }),
+		getIdentity: () => ({ threadName: "Orbit" }),
+		transport: { getStamp: () => "active", isActive: () => true },
+		callApi: async <TResponse>(_method: string, body: Record<string, unknown>) => {
+			titles.push(String(body.name));
+			if (titles.length === 1)
+				await new Promise<void>((resolve) => {
+					release = resolve;
+				});
+			return true as TResponse;
+		},
+		recordRuntimeEvent: () => assert.fail(),
+	});
+	const first = sync.sync("旧会话");
+	await Promise.resolve();
+	assert.deepEqual(titles, ["旧会话"]);
+	const skipped = sync.sync("已被替代的名字");
+	const latest = sync.sync("最新会话");
+	release();
+	await Promise.all([first, skipped, latest]);
+	assert.deepEqual(titles, ["旧会话", "最新会话"]);
+});
+
+test("Thread title sync fences invalid sessions, targets and transport identities", async () => {
+	const titles: string[] = [];
+	let target: { chatId: number; threadId: number } | undefined = { chatId: 7, threadId: 8 };
+	let stamp = "profile-a";
+	const sync = createTelegramTopicTitleSyncRuntime({
+		getTarget: () => target,
+		getIdentity: () => ({ threadName: "Orbit" }),
+		transport: { getStamp: () => stamp, isActive: (value) => value === stamp },
+		callApi: async <TResponse>(_method: string, body: Record<string, unknown>) => {
+			titles.push(String(body.name));
+			return true as TResponse;
+		},
+		recordRuntimeEvent: () => assert.fail(),
+	});
+	const staleSession = sync.sync("stale session");
+	sync.invalidate();
+	await staleSession;
+	const staleTarget = sync.sync("stale target");
+	target = { chatId: 7, threadId: 9 };
+	await staleTarget;
+	const staleTransport = sync.sync("stale profile");
+	stamp = "profile-b";
+	await staleTransport;
+	assert.deepEqual(titles, []);
+	await sync.sync(undefined);
+	assert.deepEqual(titles, ["Orbit"]);
+	target = undefined;
+	await sync.sync("no target");
+	assert.deepEqual(titles, ["Orbit"]);
+});
+
+test("Thread title sync falls back to live identity and recovers after API failures", async () => {
+	const bodies: Record<string, unknown>[] = [];
+	const failures: string[] = [];
+	let fail = true;
+	const sync = createTelegramTopicTitleSyncRuntime({
+		getTarget: () => ({ chatId: 7, threadId: 9 }),
+		getIdentity: () => ({ threadName: "LiveFollower" }),
+		transport: { getStamp: () => "active", isActive: () => true },
+		callApi: async <TResponse>(_method: string, body: Record<string, unknown>) => {
+			if (fail) throw new Error("temporary failure");
+			bodies.push(body);
+			return true as TResponse;
+		},
+		recordRuntimeEvent: (category) => failures.push(category),
+	});
+	await sync.sync("new title");
+	assert.deepEqual(failures, ["bus"]);
+	fail = false;
+	await sync.sync("new title");
+	await sync.sync("new title");
+	assert.deepEqual(bodies, [{ chat_id: 7, message_thread_id: 9, name: "new title" }]);
+	await sync.sync(" ");
+	assert.deepEqual(bodies.at(-1), { chat_id: 7, message_thread_id: 9, name: "LiveFollower" });
 });
 
 test("Thread renamer edits the Telegram topic and persisted thread name", async () => {

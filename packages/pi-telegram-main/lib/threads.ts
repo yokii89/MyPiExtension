@@ -10,7 +10,7 @@ import { chmod, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promi
 import { dirname } from "node:path";
 import { withTelegramFileTransaction } from "./locks.ts";
 import { resolveAgentDir, resolveTelegramProfileTempFilePath } from "./paths.ts";
-import type { TelegramTarget } from "./target.ts";
+import { areTelegramTargetsEqual, isTelegramThreadTarget, type TelegramTarget } from "./target.ts";
 import {
 	isTelegramApiCommitUnknownError,
 	type TelegramApiCallOptions,
@@ -1380,6 +1380,91 @@ function isTelegramTopicTargetSlotOccupied(
 		if (provision.slot === slot) return true;
 	}
 	return false;
+}
+
+export function normalizeTelegramTopicDisplayTitle(title: string): string {
+	return getGraphemeSegments(title.replace(/\s+/g, " ").trim()).slice(0, 128).join("");
+}
+
+export async function editTelegramTopicDisplayTitle(
+	callApi: <TResponse>(method: string, body: Record<string, unknown>) => Promise<TResponse>,
+	target: TelegramTarget & { threadId: number },
+	title: string,
+): Promise<string | undefined> {
+	const normalizedTitle = normalizeTelegramTopicDisplayTitle(title);
+	if (!normalizedTitle) return undefined;
+	await callApi("editForumTopic", {
+		chat_id: target.chatId,
+		message_thread_id: target.threadId,
+		name: normalizedTitle,
+	});
+	return normalizedTitle;
+}
+
+export interface TelegramTopicTitleSyncRuntime {
+	sync(sessionName: string | undefined): Promise<void>;
+	invalidate(): void;
+}
+
+/** Display titles are side effects; stable thread identity remains provisioner-owned. */
+export function createTelegramTopicTitleSyncRuntime<TStamp>(deps: {
+	getTarget(): TelegramTarget | undefined;
+	getIdentity(target: TelegramTarget): { threadName?: string; slot?: string };
+	transport: { getStamp(): TStamp; isActive(stamp: TStamp): boolean };
+	callApi: Parameters<typeof editTelegramTopicDisplayTitle>[0];
+	recordRuntimeEvent(category: string, error: unknown, details?: Record<string, unknown>): void;
+}): TelegramTopicTitleSyncRuntime {
+	let generation = 0;
+	let pending: Promise<void> = Promise.resolve();
+	let latest:
+		| { owner: number; target: TelegramTarget; title: string; stamp: TStamp; promise: Promise<void> }
+		| undefined;
+	return {
+		sync(sessionName) {
+			const assigned = deps.getTarget();
+			const identity = assigned ? deps.getIdentity(assigned) : undefined;
+			const title = normalizeTelegramTopicDisplayTitle(sessionName ?? "") || identity?.threadName || identity?.slot;
+			if (!assigned || !isTelegramThreadTarget(assigned) || !title) {
+				generation += 1;
+				latest = undefined;
+				return Promise.resolve();
+			}
+			const target = { ...assigned };
+			const stamp = deps.transport.getStamp();
+			if (
+				latest?.owner === generation &&
+				latest.title === title &&
+				areTelegramTargetsEqual(latest.target, target) &&
+				deps.transport.isActive(latest.stamp)
+			)
+				return latest.promise;
+			const owner = ++generation;
+			pending = pending
+				.then(async () => {
+					const current = deps.getTarget();
+					if (
+						owner !== generation ||
+						!deps.transport.isActive(stamp) ||
+						!current ||
+						!areTelegramTargetsEqual(current, target)
+					) {
+						if (latest?.owner === owner) latest = undefined;
+						return;
+					}
+					await editTelegramTopicDisplayTitle(deps.callApi, target, title);
+				})
+				.catch((error) => {
+					if (latest?.owner === owner) latest = undefined;
+					deps.recordRuntimeEvent("bus", error, { phase: "session-thread-title-sync" });
+				});
+			latest = { owner, target, title, stamp, promise: pending };
+			return pending;
+		},
+		invalidate() {
+			generation += 1;
+			latest = undefined;
+		},
+	};
 }
 
 export function normalizeTelegramTopicTargetThreadName(threadName: string): string {

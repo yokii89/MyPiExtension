@@ -13,3 +13,4 @@
 | 06 | [Bash 作业守护：让 bash 有第三态「后台作业」](./06-bash作业守护扩展.md) | 落地 PiDesk doc 129：`bash` 三态（finish/detach/long）+ `tool_execution_inspect_output` + `bash_job_stop`；核心不变量「默认只让路不杀」，唯一 kill 路径 = 显式 `timeout` 或主动停 | 已实施（P0+P1 主体；进度正则/端口探测未做） | 2026-11-06 |
 | 07 | [Subagents · PiDesk 协作工作区](./07-subagents-pidesk界面设计稿.html) | 主 Agent 与多层子 Agent 曲线关系图；节点展示状态；点击切换任务会话瀑布流；画布平移/缩放、工具日志折叠、阅读位置保留与深浅主题 | HTML 交互原型（演示数据）；扩展侧已接入 ViewSDK，需 PiDesk 支持 `view-agent-workspace` | 2026-11-26 |
 | 09 | [PiBash · PiDesk 后台作业](./09-bash-jobs-pidesk界面设计稿.html) | 作业列表与日志双栏；状态/命令筛选、模拟日志流、暂停跟随与阅读位置保留、作业详情、停止确认、日志复制/导出、深浅主题与窄屏布局 | 独立 HTML 交互原型（模拟数据），浏览器直接打开；未接入 ViewSDK | 2026-11-28 |
+| 10 | [Telegram · PiDesk 按线程查看消息](./10-telegram-pidesk侧栏精简设计稿.html) | 以 Telegram 线程为单位浏览用户发来的消息；线程列表显示最新消息，选中后查看该线程的消息内容；配置按钮打开 Bot Token 表单 | HTML 交互原型使用模拟消息，Token 仅做格式检查；扩展侧已接入原生 ViewSDK 控件并复用 Pi 配置流程，桌面视觉验收待完成 | 2026-11-30 |

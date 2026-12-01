@@ -28,14 +28,14 @@ Done when: new client quirks are either fixed with targeted coverage or document
 
 ## P1 — PiDesk Desktop Panel Live Verification
 
-Context: The PiDesk panel ships with automated coverage only (projection budget, lifecycle, capability fallback, and the panel's wiring to the SDK frame scheduler). The desktop client changes real Electron + named-pipe behavior that this repository's Node test runner cannot exercise, so a live run is the only proof that the lazily resolved SDK surface and the PiDesk Host agree.
+Context: The PiDesk panel has automated coverage for projection budgets (including host-negotiated limits and long Rich Messages), retention/page reconciliation, lifecycle races, stale setup commands across session/profile changes, and the real SDK's local IPC event/frame/error adapter. A real desktop run is still needed to verify Electron rendering, focus/scroll behavior and configuration dialogs.
 
 Open work:
 
-- [ ] Verify in a running PiDesk build: the `Telegram` tab persists across tab switches without losing queue content or scroll position, and reconnecting replaces the same tab instead of spawning a drifted one.
+- [ ] Verify in a running PiDesk build: the compact `Telegram` thread list, selected user-message view (including long Rich Message paging), return/settings icon buttons (including tooltips, accessible names and keyboard focus) and paging controls use the native sidebar appearance in light/dark themes and at narrow/wide sidebar widths; supporting hosts omit the separate end-panel button, tab switching preserves the chosen conversation and reconnecting reuses the same tab.
 - [ ] Verify dismissal isolation: closing the tab leaves the bridge polling and sending, and `/telegram-*` commands behave identically in a terminal-only `pi`.
 - [ ] Verify session replacement re-attaches the panel while the bridge stays live, and that `stop()` leaves no residual refresh timer.
-- [ ] Confirm the panel agrees with `/telegram-status` on the same frame, and that no view payload carries a bot token.
+- [ ] Confirm real owner messages and edits appear under the correct thread for a leader and a manually started follower; classic private chat, empty history and retention notices remain clear. Verify Settings validates and saves through the existing Pi setup flow and no View payload carries a bot token.
 - [ ] Add a minimized regression only if live evidence shows a projection, throttling, or lifecycle defect the suites do not already pin.
 
 Done when: the acceptance list above is observed on a real desktop build, or each unverified item is documented as an explicit limitation.

@@ -11,8 +11,10 @@ import {
 	registerTelegramCommandsAndTools,
 	registerTelegramLifecycleRuntimeHooks,
 } from "../lib/bindings.ts";
+import { createTelegramConfigStore } from "../lib/config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../lib/pi.ts";
 import * as Runtime from "../lib/runtime.ts";
+import { setTelegramApiHttpsFetchForTesting } from "../lib/telegram-api.ts";
 
 type RegisteredBindingHandler = (event: unknown, ctx: ExtensionContext) => Promise<unknown> | unknown;
 
@@ -29,6 +31,7 @@ function createBindingApiHarness() {
 		on: (event: string, handler: RegisteredBindingHandler) => {
 			handlers.set(event, handler);
 		},
+		getSessionName: () => undefined,
 		registerTool: (definition: RegisteredBindingTool) => {
 			if (definition.name) tools.set(definition.name, definition);
 		},
@@ -332,11 +335,183 @@ test("Named profile setup cancellation preserves the active runtime", async () =
 	assert.deepEqual(notifications, []);
 });
 
+function createSetupCommandFixture() {
+	const harness = createBindingApiHarness();
+	const events: string[] = [];
+	let sessionActive = true;
+	const configStore = createTelegramConfigStore({
+		initialConfig: {
+			profiles: {
+				default: { botToken: "default-token" },
+				work: { botToken: "work-token" },
+				other: { botToken: "other-token" },
+			},
+		},
+	});
+	configStore.activateProfile("work");
+	const hooks: {
+		prompt(): Promise<string | undefined>;
+		validate(): Promise<void>;
+		stop(): Promise<void>;
+		load(): Promise<void>;
+		persist(): Promise<void>;
+	} = {
+		prompt: async () => "replacement-token",
+		validate: async () => undefined,
+		stop: async () => undefined,
+		load: async () => undefined,
+		persist: async () => undefined,
+	};
+	const fetchIdentity = async () => {
+		events.push("validate");
+		await hooks.validate();
+		return new Response(JSON.stringify({ ok: true, result: { id: 7, username: "test_bot" } }));
+	};
+	registerTelegramCommandsAndTools({
+		pi: harness.api,
+		configStore: {
+			...configStore,
+			load: async () => {
+				events.push("load");
+				await hooks.load();
+			},
+		},
+		persistConfig: async () => {
+			events.push("persist");
+			await hooks.persist();
+		},
+		isSessionContextActive: () => sessionActive,
+		setup: { start: () => true, finish: () => events.push("finish") },
+		activeTurnRuntime: { get: () => undefined },
+		lockedPollingRuntime: {
+			start: async () => {
+				events.push("start");
+				return { ok: true };
+			},
+			stop: async () => {
+				events.push("stop");
+				await hooks.stop();
+			},
+		},
+		getStatusLines: () => [],
+		buttonActionStore: { register: () => "button-action" },
+		sendMarkdownReply: async () => 1,
+		callMultipart: async () => ({ ok: true }),
+		getDefaultChatId: () => 7,
+		canSendDirect: () => true,
+		updateStatus: () => events.push("status"),
+		recordRuntimeEvent: () => events.push("error"),
+	} as unknown as Parameters<typeof registerTelegramCommandsAndTools>[0]);
+	const setupCommand = harness.commands.get("telegram-setup") as {
+		handler: (args: string, ctx: ExtensionContext) => Promise<void>;
+	};
+	return {
+		events,
+		hooks,
+		configStore,
+		fetchIdentity,
+		invalidateSession: () => {
+			sessionActive = false;
+		},
+		run: (profile: string) =>
+			setupCommand.handler(profile, {
+				cwd: "/repo",
+				hasUI: true,
+				ui: {
+					input: () => hooks.prompt(),
+					editor: () => hooks.prompt(),
+					notify: () => events.push("notify"),
+				},
+			} as unknown as ExtensionContext),
+	};
+}
+
+test("Setup command cancels stale session and profile dialogs before saving or connecting", async (t) => {
+	for (const profile of ["", "work", "newprofile"]) {
+		for (const stage of ["prompt", "validation"] as const) {
+			for (const change of ["session", "profile"] as const) {
+				await t.test(`${profile || "default"}: ${change} changed during ${stage}`, async (t) => {
+					const f = createSetupCommandFixture();
+					t.mock.method(globalThis, "fetch", f.fetchIdentity);
+					t.after(setTelegramApiHttpsFetchForTesting(f.fetchIdentity));
+					const invalidate = () => {
+						if (change === "session") f.invalidateSession();
+						else f.configStore.activateProfile("other");
+					};
+					if (stage === "prompt") {
+						f.hooks.prompt = async () => {
+							invalidate();
+							return "replacement-token";
+						};
+					} else f.hooks.validate = async () => invalidate();
+					await f.run(profile);
+					assert.equal(f.events.includes("validate"), stage === "validation");
+					for (const forbidden of ["persist", "start", "notify", "status", "error"])
+						assert.ok(!f.events.includes(forbidden), forbidden);
+					assert.equal(f.events.at(-1), "finish");
+					assert.equal(f.configStore.getStoredConfig().profiles?.newprofile, undefined);
+					assert.equal(f.configStore.getStoredConfig().profiles?.work?.botToken, "work-token");
+				});
+			}
+		}
+	}
+});
+
+test("Named setup fences asynchronous teardown and reload before activating a profile", async (t) => {
+	for (const stage of ["stop", "load"] as const) {
+		await t.test(stage, async (t) => {
+			const f = createSetupCommandFixture();
+			t.mock.method(globalThis, "fetch", f.fetchIdentity);
+			t.after(setTelegramApiHttpsFetchForTesting(f.fetchIdentity));
+			f.hooks[stage] = async () => {
+				f.configStore.activateProfile("other");
+			};
+			await f.run("newprofile");
+			assert.equal(f.configStore.getActiveProfileName(), "other");
+			assert.equal(f.configStore.getStoredConfig().profiles?.newprofile, undefined);
+			for (const forbidden of ["persist", "start", "notify", "status", "error"])
+				assert.ok(!f.events.includes(forbidden), forbidden);
+		});
+	}
+});
+
+test("Named setup permits its own profile activation and ignores stale persistence failure", async (t) => {
+	for (const failAfterReplacement of [false, true]) {
+		await t.test(failAfterReplacement ? "replacement during persistence" : "successful activation", async (t) => {
+			const f = createSetupCommandFixture();
+			t.mock.method(globalThis, "fetch", f.fetchIdentity);
+			t.after(setTelegramApiHttpsFetchForTesting(f.fetchIdentity));
+			if (failAfterReplacement) {
+				f.hooks.persist = async () => {
+					f.configStore.activateProfile("other");
+					throw new Error("old setup persistence failed");
+				};
+			}
+			await f.run("newprofile");
+			assert.equal(f.configStore.getActiveProfileName(), failAfterReplacement ? "other" : "newprofile");
+			assert.equal(f.configStore.getStoredConfig().profiles?.newprofile?.botToken, "replacement-token");
+			assert.ok(f.events.includes("persist"));
+			assert.equal(f.events.includes("start"), !failAfterReplacement);
+			assert.equal(f.events.includes("notify"), !failAfterReplacement);
+			assert.equal(f.events.includes("status"), !failAfterReplacement);
+			assert.equal(f.events.includes("error"), false);
+		});
+	}
+});
+
 test("Lifecycle binding delegates shutdown to composed session runtime", async () => {
 	const events: string[] = [];
 	const harness = createBindingApiHarness();
+	let active = true;
 	const deps = {
 		pi: harness.api,
+		topicTitleSync: {
+			sync: async (title: string | undefined) => {
+				events.push(`title:${title ?? "unnamed"}`);
+			},
+			invalidate: () => events.push("title:invalidate"),
+		},
+		isSessionContextActive: () => active,
 		activityRuntime: {
 			recordInputSource: () => {},
 			onAgentStart: () => {},
@@ -441,12 +616,28 @@ test("Lifecycle binding delegates shutdown to composed session runtime", async (
 	);
 	await getRequiredBindingHandler(harness.handlers, "session_shutdown")({}, {} as ExtensionContext);
 
-	assert.deepEqual(events, ["desktop-panel:dispose", "composed-shutdown"]);
+	assert.deepEqual(events, ["title:invalidate", "desktop-panel:dispose", "composed-shutdown"]);
 
 	// 会话替换后重新挂面板：Catalog 冷态入口不依赖 bridge 是否在轮询；
 	// 未连接时面板显示断开态，无 Host 时 open() 软失败。
 	await getRequiredBindingHandler(harness.handlers, "session_start")({}, {} as ExtensionContext);
-	assert.deepEqual(events, ["desktop-panel:dispose", "composed-shutdown", "session-start", "desktop-panel:open"]);
+	assert.deepEqual(events, [
+		"title:invalidate",
+		"desktop-panel:dispose",
+		"composed-shutdown",
+		"title:invalidate",
+		"session-start",
+		"title:unnamed",
+		"desktop-panel:open",
+	]);
+	const changed = getRequiredBindingHandler(harness.handlers, "session_info_changed");
+	await changed({ name: "新的会话标题" }, {} as ExtensionContext);
+	await changed({ name: undefined }, {} as ExtensionContext);
+	assert.deepEqual(events.slice(-2), ["title:新的会话标题", "title:unnamed"]);
+	active = false;
+	const count = events.length;
+	await changed({ name: "stale" }, {} as ExtensionContext);
+	assert.equal(events.length, count);
 });
 
 test("Lifecycle binding routes native typing, previews, and normalized activity", async () => {

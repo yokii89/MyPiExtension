@@ -1,0 +1,19 @@
+{
+  "contributes": {
+    "panels": [
+      {
+        "id": "telegram-bridge",
+        "title": "Telegram",
+        "description": "按对话线程查看收到的 Telegram 用户消息",
+        "icon": "puzzle-piece",
+        "accent": "default",
+        "activation": "onSessionView"
+      }
+    ],
+    "accessModes": [],
+    "settingsViews": []
+  },
+  "worker": {
+    "safe": false
+  }
+}

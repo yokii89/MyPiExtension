@@ -330,6 +330,12 @@ test("Routing runtime forwards authorized text messages into prompt queueing", a
 
 interface RouteHarnessOptions {
 	config?: unknown;
+	observeUpdate?: Routing.TelegramInboundRouteRuntimeDeps<
+		TestMessage,
+		TestCallbackQuery,
+		TestContext,
+		TestModel
+	>["observeUpdate"];
 	threadStore?: Threads.TelegramTopicTargetStore;
 	callApi?: Routing.TelegramInboundRouteRuntimeDeps<TestMessage, TestCallbackQuery, TestContext, TestModel>["callApi"];
 	replaceFollowerThreadTarget?: Routing.TelegramInboundRouteRuntimeDeps<
@@ -408,6 +414,7 @@ function createRouteHarness(options: RouteHarnessOptions = {}) {
 			persist: async () => undefined,
 		},
 		callApi: options.callApi,
+		observeUpdate: options.observeUpdate,
 		replaceFollowerThreadTarget: options.replaceFollowerThreadTarget,
 		foreignOwnedUpdateForwarder: options.foreignOwnedUpdateForwarder,
 		getCurrentInstanceId: () => options.instanceId ?? "leader-a",
@@ -479,6 +486,30 @@ function createRouteHarness(options: RouteHarnessOptions = {}) {
 	});
 	return { buttonActionStore, events, routeRuntime, telegramQueueStore };
 }
+
+test("Desktop update observation preserves message identity and cannot block normal dispatch", async () => {
+	const observed: number[] = [];
+	const harness = createRouteHarness({
+		observeUpdate(update) {
+			if (update.message) observed.push(update.message.message_id);
+			throw new Error("observer unavailable");
+		},
+	});
+	await harness.routeRuntime.handleUpdate(
+		{
+			message: {
+				message_id: 41,
+				chat: { id: 100, type: "private" },
+				from: { id: 7, is_bot: false },
+				text: "still dispatch",
+			},
+		},
+		{ cwd: "/repo" },
+	);
+	assert.deepEqual(observed, [41]);
+	assert.equal(harness.telegramQueueStore.getQueuedItems()[0]?.statusSummary, "still dispatch");
+	assert.ok(harness.events.includes("event:desktop-panel:Error: observer unavailable"));
+});
 
 async function withTopicStore<T>(run: (store: Threads.TelegramTopicTargetStore) => Promise<T>): Promise<T> {
 	const dir = await mkdtemp(join(tmpdir(), "pi-telegram-routing-"));

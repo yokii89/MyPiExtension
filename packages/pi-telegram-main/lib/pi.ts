@@ -16,6 +16,7 @@ import {
 	type InputEvent,
 	type SessionBeforeCompactEvent,
 	type SessionCompactEvent,
+	type SessionInfoChangedEvent,
 	type SessionShutdownEvent,
 	type SessionStartEvent,
 	SettingsManager,
@@ -34,6 +35,7 @@ export type {
 	InputEvent,
 	SessionBeforeCompactEvent,
 	SessionCompactEvent,
+	SessionInfoChangedEvent,
 	SessionShutdownEvent,
 	SessionStartEvent,
 	SlashCommandInfo,
@@ -129,6 +131,10 @@ export function createExtensionApiRuntimePorts(
 		setThinkingLevel: (level) => api.setThinkingLevel(level as Parameters<ExtensionAPI["setThinkingLevel"]>[0]),
 		setModel: (model) => api.setModel(model),
 	};
+}
+
+export function getExtensionSessionName(api: Pick<ExtensionAPI, "getSessionName">): string | undefined {
+	return api.getSessionName?.();
 }
 
 export function createSettingsManager(cwd: string): PiSettingsManager {

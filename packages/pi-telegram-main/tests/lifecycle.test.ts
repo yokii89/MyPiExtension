@@ -422,6 +422,9 @@ test("Lifecycle helpers register pi hooks and delegate to handlers", async () =>
 		onSessionStart: async () => {
 			events.push("session-start");
 		},
+		onSessionInfoChanged: async (event) => {
+			events.push(`session-info-changed:${event.name ?? "unnamed"}`);
+		},
 		onSessionShutdown: async () => {
 			events.push("session-shutdown");
 		},
@@ -465,6 +468,7 @@ test("Lifecycle helpers register pi hooks and delegate to handlers", async () =>
 		[
 			"input",
 			"session_start",
+			"session_info_changed",
 			"session_shutdown",
 			"session_before_compact",
 			"session_compact",
@@ -483,6 +487,7 @@ test("Lifecycle helpers register pi hooks and delegate to handlers", async () =>
 	const ctx = createLifecycleContext();
 	await getRequiredLifecycleHandler(harness.handlers, "input")({}, ctx);
 	await getRequiredLifecycleHandler(harness.handlers, "session_start")({}, ctx);
+	await getRequiredLifecycleHandler(harness.handlers, "session_info_changed")({ name: "first prompt" }, ctx);
 	await getRequiredLifecycleHandler(harness.handlers, "session_shutdown")({}, ctx);
 	await getRequiredLifecycleHandler(harness.handlers, "session_before_compact")({}, ctx);
 	await getRequiredLifecycleHandler(harness.handlers, "session_compact")({}, ctx);
@@ -499,6 +504,7 @@ test("Lifecycle helpers register pi hooks and delegate to handlers", async () =>
 	assert.deepEqual(beforeAgentStartResult, { systemPrompt: "prompt" });
 	assert.deepEqual(events, [
 		"session-start",
+		"session-info-changed:first prompt",
 		"session-shutdown",
 		"session-before-compact",
 		"session-compact",

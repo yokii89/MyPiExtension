@@ -16,6 +16,7 @@ import type {
 	InputEvent,
 	SessionBeforeCompactEvent,
 	SessionCompactEvent,
+	SessionInfoChangedEvent,
 	SessionShutdownEvent,
 	SessionStartEvent,
 	ToolExecutionEndEvent,
@@ -55,6 +56,7 @@ export interface TelegramLifecycleRegistrationDeps {
 	isSessionActive?: (ctx: ExtensionContext) => boolean;
 	onInput?: (event: InputEvent, ctx: ExtensionContext) => Promise<void> | void;
 	onSessionStart: (event: SessionStartEvent, ctx: ExtensionContext) => Promise<void>;
+	onSessionInfoChanged?: (event: SessionInfoChangedEvent, ctx: ExtensionContext) => Promise<void> | void;
 	onSessionShutdown: (event: SessionShutdownEvent, ctx: ExtensionContext) => Promise<void>;
 	onSessionBeforeCompact?: (event: SessionBeforeCompactEvent, ctx: ExtensionContext) => Promise<void> | void;
 	onSessionCompact?: (event: SessionCompactEvent, ctx: ExtensionContext) => Promise<void> | void;
@@ -412,6 +414,10 @@ export function registerTelegramLifecycleHooks(pi: ExtensionAPI, deps: TelegramL
 	});
 	pi.on("session_start", async (event, ctx) => {
 		await deps.onSessionStart(event, ctx);
+	});
+	pi.on("session_info_changed", async (event, ctx) => {
+		if (!isActive(ctx)) return;
+		await deps.onSessionInfoChanged?.(event, ctx);
 	});
 	pi.on("session_shutdown", async (event, ctx) => {
 		await deps.onSessionShutdown(event, ctx);

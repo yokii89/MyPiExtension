@@ -68,6 +68,7 @@ test("Extension entrypoint wires domain bindings into the pi API", () => {
 		[
 			"input",
 			"session_start",
+			"session_info_changed",
 			"session_shutdown",
 			"session_before_compact",
 			"session_compact",
