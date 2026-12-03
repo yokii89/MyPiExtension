@@ -43,7 +43,7 @@
 		"node": ">=22.19.0"
 	},
 	"dependencies": {
-		"@pidesk/view-sdk": "file:../../vendor/pidesk-view-sdk-0.7.0.tgz"
+		"@pidesk/view-sdk": "^0.7.0"
 	},
 	"bundleDependencies": [
 		"@pidesk/view-sdk"

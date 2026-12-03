@@ -1,8 +1,8 @@
 # Local SDK snapshot
 
-`pidesk-view-sdk-0.6.0.tgz` is an MIT-licensed development snapshot of `@pidesk/view-sdk`, built from the adjacent PiDesk checkout at `D:/Pi-Software/pidesk/packages/view-sdk`. The package includes its license and the public repository attribution.
+`pidesk-view-sdk-0.6.0.tgz` and `pidesk-view-sdk-0.7.0.tgz` are MIT-licensed development snapshots of `@pidesk/view-sdk`, built from the adjacent PiDesk checkout at `D:/Pi-Software/pidesk/packages/view-sdk`. Each package includes its license and the public repository attribution.
 
-The Subagents workspace requires the new `view-agent-workspace` Host capability and the corresponding public types. Version 0.6.0 has not been published by this change. Keeping the SDK snapshot in this repository makes installs reproducible without an absolute local dependency or an unpublished registry version. Older PiDesk Hosts show an upgrade message.
+The workspace now uses the published `@pidesk/view-sdk` `^0.7.0` dependency. These local archives are retained as development snapshots; workspace installs no longer depend on them. Older PiDesk Hosts show an upgrade message.
 
 To rebuild after changing the SDK source:
 

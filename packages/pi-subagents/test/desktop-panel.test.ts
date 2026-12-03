@@ -124,10 +124,10 @@ function expectEveryTaskReachable(agents: DesktopAgent[], limits: ViewLimits): v
 }
 
 describe("PiDesk workspace projection", () => {
-  it("uses the stable panel contribution and the vendored workspace SDK", () => {
+  it("uses the stable panel contribution and the published workspace SDK", () => {
     const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     expect(manifest.pidesk.contributes.panels).toContainEqual(expect.objectContaining({ id: SUBAGENTS_PANEL_ID, activation: "onSessionView" }));
-    expect(manifest.dependencies["@pidesk/view-sdk"]).toMatch(/^file:.*pidesk-view-sdk-0\.6\.0\.tgz$/);
+    expect(manifest.dependencies["@pidesk/view-sdk"]).toBe("^0.7.0");
   });
 
   it("exposes the same static contribution at the monorepo extension entrypoint", () => {

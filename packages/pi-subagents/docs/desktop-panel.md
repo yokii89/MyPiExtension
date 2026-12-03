@@ -6,7 +6,7 @@ For PiDesk users running pi-subagents. This guide covers the desktop relationshi
 
 Reload the extension or restart the pi session after installing this version. In PiDesk, open **Subagents** from the right sidebar's start page or **+** menu. The static Catalog entry is available before the main session starts, including when installed through this monorepo's root package: `src/index.pidesk.json` accompanies the extension entrypoint and mirrors the standalone package's `pidesk` declaration. Both use the stable id `subagents`, `activation: onSessionView`, and the `robot` icon. Opening the entry starts or reuses the main session and waits for its live workspace registration. Closing the tab hides it; the Catalog entry remains available to reopen it.
 
-The workspace uses `@pidesk/view-sdk` and PiDesk's view renderer. It requires the Host's `view-agent-workspace` capability, checked after the connection handshake. An older Host receives an upgrade message; upgrade PiDesk and reopen the session. Outside PiDesk, no desktop connection or panel is created. The local SDK snapshot and its rebuild procedure are documented in the repository's `vendor/README.md`; the consumer package bundles the SDK for standalone distribution.
+The workspace uses `@pidesk/view-sdk` and PiDesk's view renderer. It requires the Host's `view-agent-workspace` capability, checked after the connection handshake. An older Host receives an upgrade message; upgrade PiDesk and reopen the session. Outside PiDesk, no desktop connection or panel is created. The workspace uses the published `@pidesk/view-sdk` `^0.7.0`; npm installs it with the consumer package. Historical local SDK snapshots are documented in the repository's `vendor/README.md`.
 
 ## Graph and conversation
 

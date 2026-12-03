@@ -166,7 +166,7 @@ failure this extension removes.
 PiDesk discovers the `bash-jobs` panel as **PiBash** (`terminal-window`,
 `onSessionView`). The package manifest covers package installs; the adjacent
 `index.pidesk.json` exposes the same contribution when the monorepo loads `index.ts`.
-The extension uses the bundled `@pidesk/view-sdk` 0.7.0 and requires Host capability
+The extension uses the published `@pidesk/view-sdk` `^0.7.0` dependency and requires Host capability
 `view-bash-workspace` for the workspace. Older Hosts show upgrade instructions only.
 Terminal Pi continues to use `/bash-jobs` and the existing model tools.
 

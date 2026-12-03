@@ -150,7 +150,7 @@ describe("PiBash extension wiring and discovery", () => {
 			},
 		]);
 		expect(CONTRIBUTION_ICON_NAMES).toContain(sidecar.contributes.panels[0].icon);
-		expect(manifest.dependencies["@pidesk/view-sdk"]).toBe("file:../../vendor/pidesk-view-sdk-0.7.0.tgz");
+		expect(manifest.dependencies["@pidesk/view-sdk"]).toBe("^0.7.0");
 		expect(manifest.bundleDependencies).toContain("@pidesk/view-sdk");
 	});
 });
