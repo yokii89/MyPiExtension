@@ -303,9 +303,11 @@ export default function (pi: Pi.ExtensionAPI) {
 			getStatusState: statusRuntime.getStatusState,
 			listThreads: threadStore.list,
 			getInbox: desktopInbox.getSnapshot,
+			areDraftPreviewsEnabled: configControls.areDraftPreviewsEnabled,
 		},
 		getSessionContext: telegramSessionContextStore.get,
 		actions: {
+			setDraftPreviewsEnabled: configControls.setDraftPreviewsEnabled,
 			configure: async (ctx) => {
 				await configureDesktopTelegram(ctx);
 			},

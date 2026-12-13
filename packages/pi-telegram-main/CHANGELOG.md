@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `PiDesk Rich Draft Settings`: The sidebar gear opens a settings page grouped into reply-display and Bot-connection cards, with concise helper text, a persisted Rich Draft switch for streamed Telegram answer previews and a left-aligned primary Bot configuration action. Changes apply to the current runtime immediately, share the existing setting across profiles, and preserve the selected conversation when returning. Hidden, malformed and stale View change events cannot update the setting.
+
 - `PiDesk Panel Controls`: Settings and return-to-threads use native gear and arrow icon buttons with accessible labels and tooltips. Supporting hosts hide the separate end-panel button while sidebar-tab closing continues to hide the view without interrupting Telegram transport. Older hosts retain the text controls.
 
 - `Session-Named Threads`: Telegram thread display titles now follow the current Pi session name, including Chinese and other localized names, while preserving the provisioned thread identity. Session metadata changes update the assigned thread; unnamed sessions fall back to the baked thread name. Impact: Telegram threads can show the same descriptive title as PiDesk without changing multi-instance routing identity. Automatic connection also syncs the title after target assignment; updates serialize, coalesce identical titles and fence queued work after session or transport replacement.

@@ -21,6 +21,7 @@ import {
 	PANEL_MESSAGE_PAGE_SIZE,
 	PANEL_THREAD_PAGE_SIZE,
 	projectTelegramPanel,
+	TELEGRAM_DRAFT_PREVIEWS_ID,
 	TELEGRAM_PANEL_ID,
 	TELEGRAM_THREAD_LIST_ID,
 	type TelegramPanelSource,
@@ -65,12 +66,14 @@ function fixture(count = 2, messages = 3) {
 			updatedAtMs: NOW,
 		});
 	}
+	const settings = { draftPreviews: false };
 	const source: TelegramPanelSource = {
+		areDraftPreviewsEnabled: () => settings.draftPreviews,
 		getStatusState: () => status,
 		listThreads: () => records,
 		getInbox: () => inbox,
 	};
-	return { source, inbox, status, records };
+	return { source, inbox, status, records, settings };
 }
 
 function nodes(root: ViewNode): ViewNode[] {
@@ -176,6 +179,9 @@ function runtimeFixture(count = 2, messages = 3) {
 		frameIntervalMs: 5,
 		getSessionContext: () => context,
 		actions: {
+			setDraftPreviewsEnabled: async (enabled) => {
+				data.settings.draftPreviews = enabled;
+			},
 			configure: (ctx) => {
 				configured.push(ctx);
 			},
@@ -217,10 +223,10 @@ test("Sidebar presents a native thread list and settings without diagnostic tabs
 	assert.equal(list(frame.root)?.items[0].label.startsWith("Orbit · "), true);
 	assert.equal(list(frame.root)?.items[0].description, "thread 1 message 3");
 	assert.deepEqual(frame.actions, []);
-	assert.deepEqual(frame.actionIds, [ACTION.configure]);
+	assert.deepEqual(frame.actionIds, [ACTION.settings]);
 	assert.deepEqual(
-		nodes(frame.root).find((node) => node.type === "button" && node.id === ACTION.configure),
-		{ type: "button", id: ACTION.configure, label: "设置", variant: "ghost", icon: "settings", iconOnly: true },
+		nodes(frame.root).find((node) => node.type === "button" && node.id === ACTION.settings),
+		{ type: "button", id: ACTION.settings, label: "设置", variant: "ghost", icon: "settings", iconOnly: true },
 	);
 	assert.equal(
 		nodes(frame.root).some((node) => ["tabs", "table", "input", "markdown"].includes(node.type)),
@@ -444,7 +450,11 @@ test("Projection does not serialize tokens, runtime errors, queue data or diagno
 
 test("No desktop SDK means the terminal path is untouched", async () => {
 	const { source } = fixture();
-	const runtime = createTelegramPanelRuntime({ source, sdk: null, actions: { configure: () => assert.fail() } });
+	const runtime = createTelegramPanelRuntime({
+		source,
+		sdk: null,
+		actions: { configure: () => assert.fail(), setDraftPreviewsEnabled: async () => assert.fail() },
+	});
 	assert.equal(await runtime.open(), false);
 	runtime.refresh();
 	runtime.close();
@@ -554,11 +564,46 @@ test("Profile changes reset selected conversation and pagination", async (t) => 
 	await until(() => list(lastRoot(f.host)) !== undefined);
 });
 
+test("Rich Draft settings persist explicit values, preserve navigation and reject hidden or stale changes", async (t) => {
+	const f = runtimeFixture();
+	t.after(() => f.runtime.dispose());
+	await f.runtime.open();
+	await until(() => f.sessions[0].updates.length > 0);
+	const emit = (value: unknown) => f.sessions[0].emit({ type: "change", nodeId: TELEGRAM_DRAFT_PREVIEWS_ID, value });
+	emit(true);
+	await delay(20);
+	assert.equal(f.settings.draftPreviews, false);
+	f.sessions[0].emit({ type: "change", nodeId: TELEGRAM_THREAD_LIST_ID, value: f.inbox.threads[0].key });
+	await until(() => text(lastRoot(f.host)).includes("thread 1 message 1"));
+	f.sessions[0].emit({ type: "action", actionId: ACTION.settings });
+	await until(() => nodes(lastRoot(f.host)).some((node) => node.type === "checkbox"));
+	const checkbox = () => nodes(lastRoot(f.host)).find((node) => node.type === "checkbox");
+	assert.equal(checkbox()?.checked, false);
+	emit(true);
+	await until(() => checkbox()?.checked === true);
+	assert.equal(f.settings.draftPreviews, true);
+	emit("false");
+	await delay(20);
+	assert.equal(f.settings.draftPreviews, true);
+	emit(false);
+	await until(() => checkbox()?.checked === false);
+	assert.equal(f.settings.draftPreviews, false);
+	f.sessions[0].emit({ type: "action", actionId: ACTION.closeSettings });
+	await until(() => text(lastRoot(f.host)).includes("thread 1 message 1"));
+	f.runtime.close();
+	await f.runtime.open();
+	emit(true);
+	await delay(20);
+	assert.equal(f.settings.draftPreviews, false);
+});
+
 test("Settings resolves the current live context and never replays against a missing context", async (t) => {
 	const f = runtimeFixture();
 	t.after(() => f.runtime.dispose());
 	await f.runtime.open();
 	f.setContext({ session: "replacement" });
+	f.sessions[0].emit({ type: "action", actionId: ACTION.settings });
+	await until(() => text(lastRoot(f.host)).includes("Telegram 设置"));
 	f.sessions[0].emit({ type: "action", actionId: ACTION.configure });
 	await until(() => f.configured.length === 1);
 	assert.deepEqual(f.configured, [{ session: "replacement" }]);
@@ -640,7 +685,11 @@ test("Disposing during an asynchronous open closes its late view", async () => {
 				resolve = done;
 			}),
 	};
-	const runtime = createTelegramPanelRuntime({ source, sdk, actions: { configure: () => undefined } });
+	const runtime = createTelegramPanelRuntime({
+		source,
+		sdk,
+		actions: { configure: () => undefined, setDraftPreviewsEnabled: async () => undefined },
+	});
 	const opening = runtime.open();
 	await until(() => resolve !== undefined);
 	runtime.dispose();
@@ -675,7 +724,7 @@ test("The real SDK scheduler coalesces a burst of refreshes", async (t) => {
 		sdk: host.sdk,
 		pollIntervalMs: 0,
 		frameIntervalMs: 250,
-		actions: { configure: () => undefined },
+		actions: { configure: () => undefined, setDraftPreviewsEnabled: async () => undefined },
 	});
 	t.after(() => runtime.dispose());
 	await runtime.open();

@@ -7,6 +7,7 @@
 import type { ViewFrameScheduler, ViewLimits } from "@pidesk/view-sdk";
 import {
 	projectTelegramPanel,
+	TELEGRAM_DRAFT_PREVIEWS_ID,
 	TELEGRAM_PANEL_ACTIONS,
 	TELEGRAM_PANEL_ID,
 	TELEGRAM_PANEL_TITLE,
@@ -57,7 +58,10 @@ export interface TelegramPanelSession {
 
 export interface TelegramPanelRuntimeOptions<TContext = unknown> {
 	source: TelegramPanelSource;
-	actions: { configure(context: TContext): void | Promise<void> };
+	actions: {
+		configure(context: TContext): void | Promise<void>;
+		setDraftPreviewsEnabled(enabled: boolean): Promise<void>;
+	};
 	getSessionContext?: () => TContext | undefined;
 	sdk?: TelegramPanelSdk | null;
 	client?: TelegramPanelClient | null;
@@ -120,12 +124,24 @@ export function createTelegramPanelRuntime<TContext = unknown>(
 		scheduler = null;
 	}
 
-	async function handleAction(actionId: string, owner: number): Promise<void> {
+	async function handleAction(actionId: string, owner: number, value?: unknown): Promise<void> {
 		await scheduler?.flush();
 		if (disposed || owner !== generation || !session) return;
 		const projection = project();
+		if (actionId === TELEGRAM_DRAFT_PREVIEWS_ID) {
+			if (!projection.viewState.settingsOpen || typeof value !== "boolean") return;
+			await options.actions.setDraftPreviewsEnabled(value);
+			if (owner === generation) await scheduler?.flushNow();
+			return;
+		}
 		if (!projection.actionIds.includes(actionId as TelegramPanelAction)) return;
 		switch (actionId) {
+			case TELEGRAM_PANEL_ACTIONS.settings:
+				viewState.settingsOpen = true;
+				break;
+			case TELEGRAM_PANEL_ACTIONS.closeSettings:
+				viewState.settingsOpen = false;
+				break;
 			case TELEGRAM_PANEL_ACTIONS.configure: {
 				const context = options.getSessionContext?.();
 				if (context === undefined) throw new Error("no live session context");
@@ -178,6 +194,13 @@ export function createTelegramPanelRuntime<TContext = unknown>(
 			viewState.selectedThreadKey = event.value;
 			viewState.messagePage = 0;
 			void scheduler?.flushNow();
+		} else if (event.type === "change" && event.nodeId === TELEGRAM_DRAFT_PREVIEWS_ID) {
+			actionQueue = actionQueue
+				.then(() => handleAction(TELEGRAM_DRAFT_PREVIEWS_ID, owner, event.value))
+				.catch((error) => {
+					options.recordRuntimeEvent?.("desktop-panel", error, { phase: "settings" });
+					if (owner === generation) markDirty();
+				});
 		} else if (event.type === "action" && event.actionId) {
 			const actionId = event.actionId;
 			actionQueue = actionQueue

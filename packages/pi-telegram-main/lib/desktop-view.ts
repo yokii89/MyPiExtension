@@ -16,7 +16,10 @@ export const TELEGRAM_PANEL_TITLE = "Telegram";
 export const TELEGRAM_THREAD_LIST_ID = "tg:threads";
 export const PANEL_THREAD_PAGE_SIZE = 20;
 export const PANEL_MESSAGE_PAGE_SIZE = 10;
+export const TELEGRAM_DRAFT_PREVIEWS_ID = "tg:draft-previews";
 export const TELEGRAM_PANEL_ACTIONS = {
+	settings: "tg:settings",
+	closeSettings: "tg:settings:back",
 	configure: "tg:configure",
 	back: "tg:back",
 	previousThreads: "tg:threads:previous",
@@ -30,9 +33,11 @@ export interface TelegramPanelSource {
 	getStatusState(): TelegramBridgeStatusLineState;
 	listThreads(): TelegramTopicTargetRecord[];
 	getInbox(): TelegramInboxSnapshot;
+	areDraftPreviewsEnabled(): boolean;
 }
 
 export interface TelegramPanelViewState {
+	settingsOpen?: boolean;
 	selectedThreadKey?: string;
 	threadPage: number;
 	messagePage: number;
@@ -202,29 +207,77 @@ export function projectTelegramPanel(
 	const selected = threads.find((thread) => thread.key === requestedState.selectedThreadKey);
 	const pages = messagePages(selected?.messages ?? [], options.limits);
 	const state: TelegramPanelViewState = {
+		settingsOpen: requestedState.settingsOpen,
 		selectedThreadKey: selected?.key,
 		threadPage: pageIndex(requestedState.threadPage, threadPages.length, 1),
 		messagePage: pageIndex(requestedState.messagePage, pages.length, 1),
 	};
 	const actionIds: TelegramPanelAction[] = [];
-	const button = (id: TelegramPanelAction, label: string, icon?: "settings" | "arrow-left"): ViewNode => {
+	const button = (
+		id: TelegramPanelAction,
+		label: string,
+		icon?: "settings" | "arrow-left",
+		variant: "ghost" | "primary" = "ghost",
+	): ViewNode => {
 		actionIds.push(id);
 		// Keep labels for tooltips, accessibility and older hosts without icon support.
-		return { type: "button", id, label, variant: "ghost", ...(icon ? { icon, iconOnly: true } : {}) };
+		return { type: "button", id, label, variant, ...(icon ? { icon, iconOnly: true } : {}) };
 	};
 	const children: ViewNode[] = [
 		{
 			type: "row",
 			gap: 8,
-			children: [
-				text(TELEGRAM_PANEL_TITLE, "heading"),
-				button(TELEGRAM_PANEL_ACTIONS.configure, "设置", "settings"),
-			],
+			children: [text(TELEGRAM_PANEL_TITLE, "heading"), button(TELEGRAM_PANEL_ACTIONS.settings, "设置", "settings")],
 		},
 	];
 	const threadKeys: string[] = [];
 
-	if (!selected) {
+	if (state.settingsOpen) {
+		actionIds.length = 0;
+		children.splice(
+			0,
+			children.length,
+			{
+				type: "row",
+				gap: 8,
+				children: [
+					button(TELEGRAM_PANEL_ACTIONS.closeSettings, "返回", "arrow-left"),
+					text("Telegram 设置", "heading"),
+				],
+			},
+			{
+				type: "card",
+				title: "回复显示",
+				children: [
+					{
+						type: "checkbox",
+						id: TELEGRAM_DRAFT_PREVIEWS_ID,
+						label: "流式预览 · Rich Draft",
+						checked: source.areDraftPreviewsEnabled(),
+					},
+					text("在 Telegram 中边生成边预览回答。关闭后，仅发送完整回答。", "caption"),
+					text("所有 Bot 共用此设置，修改后自动保存。", "caption"),
+				],
+			},
+			{
+				type: "card",
+				title: "Bot 连接",
+				children: [
+					text(
+						source.getStatusState().hasBotToken
+							? "已配置 Bot，可更新连接凭证。"
+							: "配置 Bot 后，即可从 Telegram 继续对话。",
+						"caption",
+					),
+					{
+						type: "row",
+						gap: 8,
+						children: [button(TELEGRAM_PANEL_ACTIONS.configure, "配置 Bot", undefined, "primary")],
+					},
+				],
+			},
+		);
+	} else if (!selected) {
 		children.push(text("对话线程", "caption"));
 		if (threads.length === 0) {
 			const status = source.getStatusState();

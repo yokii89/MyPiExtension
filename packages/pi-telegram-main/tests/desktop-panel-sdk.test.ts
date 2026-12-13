@@ -120,6 +120,7 @@ test("Production adapter preserves native navigation and settings over real View
 	const runtime = createTelegramPanelRuntime({
 		sdk: createTelegramPanelSdk(),
 		source: {
+			areDraftPreviewsEnabled: () => false,
 			getInbox: inbox.getSnapshot,
 			listThreads: () => [],
 			getStatusState: () => ({
@@ -134,6 +135,7 @@ test("Production adapter preserves native navigation and settings over real View
 			}),
 		},
 		actions: {
+			setDraftPreviewsEnabled: async () => undefined,
 			configure: (ctx: string) => {
 				configured.push(ctx);
 			},
@@ -179,7 +181,7 @@ test("Production adapter preserves native navigation and settings over real View
 	assert.ok(heading.type === "row");
 	assert.deepEqual(heading.children[1], {
 		type: "button",
-		id: TELEGRAM_PANEL_ACTIONS.configure,
+		id: TELEGRAM_PANEL_ACTIONS.settings,
 		label: "设置",
 		variant: "ghost",
 		icon: "settings",
@@ -207,10 +209,14 @@ test("Production adapter preserves native navigation and settings over real View
 	assert.equal(parts.map((node) => (node.type === "text" ? node.content : "")).join(""), body);
 	for (const node of parts)
 		if (node.type === "text") assert.ok(Buffer.byteLength(node.content) <= negotiatedLimits.maxStringBytes);
+	send("event", { type: "action", actionId: TELEGRAM_PANEL_ACTIONS.settings });
+	await until(() => JSON.stringify(frames.at(-1)?.payload.root).includes('"type":"checkbox"'));
 	send("event", { type: "action", actionId: TELEGRAM_PANEL_ACTIONS.configure });
 	await until(() => configured.length === 1);
 	assert.deepEqual(configured, ["live-context"]);
 	assert.equal(runtime.isOpen, true);
+	send("event", { type: "action", actionId: TELEGRAM_PANEL_ACTIONS.closeSettings });
+	await until(() => JSON.stringify(frames.at(-1)?.payload.root).includes('"type":"card"'));
 	send("event", { type: "action", actionId: TELEGRAM_PANEL_ACTIONS.back });
 	await until(() => JSON.stringify(frames.at(-1)?.payload.root).includes('"type":"list"'));
 	send("closed", { reason: "dismissed" });
