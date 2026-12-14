@@ -77,6 +77,36 @@ describe("shell", () => {
 		expect(chunks.join("")).toContain("bash-jobs-ok");
 	});
 
+	it("passes the command only through the child environment for Pi's Windows runner", async () => {
+		const command = "printf '%s' \"中文 $HOME\"\necho done";
+		const env = { ...process.env, PI_BASH_COMMAND: "stale", JOB_MARKER: "kept" };
+		const probe =
+			"console.log(JSON.stringify([process.env.PI_BASH_COMMAND, process.env.JOB_MARKER, process.argv.slice(1)]))";
+		const child = spawnShellCommand({
+			command,
+			cwd: process.cwd(),
+			env,
+			shell: { ...nodeShell, args: ["-e", probe], commandTransport: "env" },
+		});
+		const chunks: Buffer[] = [];
+		child.onData((chunk) => chunks.push(chunk));
+		expect((await child.exited).exitCode).toBe(0);
+		expect(JSON.parse(Buffer.concat(chunks).toString())).toEqual([command, "kept", []]);
+		expect(env.PI_BASH_COMMAND).toBe("stale");
+	});
+
+	it("writes the command to stdin and closes the pipe for stdin shells", async () => {
+		const child = spawnShellCommand({
+			command: "process.stdout.write('stdin-ok')",
+			cwd: process.cwd(),
+			shell: { ...nodeShell, args: ["-"], commandTransport: "stdin" },
+		});
+		const chunks: string[] = [];
+		child.onData((chunk) => chunks.push(chunk.toString()));
+		expect((await child.exited).exitCode).toBe(0);
+		expect(chunks.join("")).toBe("stdin-ok");
+	});
+
 	it("kills the whole tree and reports a signal exit", async () => {
 		const child = spawnShellCommand({
 			command: "setTimeout(() => {}, 30000)",

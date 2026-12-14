@@ -19,7 +19,7 @@ const EXIT_STDIO_GRACE_MS = 100;
 export interface ShellConfig {
 	shell: string;
 	args: string[];
-	commandTransport?: "argv" | "stdin";
+	commandTransport?: "argv" | "stdin" | "env";
 }
 
 export interface ShellSpawnRequest {
@@ -103,17 +103,20 @@ export function isProcessAlive(pid: number | undefined): boolean {
 }
 
 export function spawnShellCommand(request: ShellSpawnRequest): ShellChild {
-	const shellConfig = request.shell ?? getShellConfig();
-	const commandFromStdin = shellConfig.commandTransport === "stdin";
+	const shellConfig: ShellConfig = request.shell ?? getShellConfig();
+	const transport = shellConfig.commandTransport ?? "argv";
+	const commandFromStdin = transport === "stdin";
+	const env = request.env ?? process.env;
 	const child = spawn(
 		shellConfig.shell,
-		commandFromStdin ? shellConfig.args : [...shellConfig.args, request.command],
+		transport === "argv" ? [...shellConfig.args, request.command] : shellConfig.args,
 		{
 			cwd: request.cwd,
 			// Unix: own session/group so `process.kill(-pid)` reaches the whole tree.
 			// Windows: no detach (taskkill walks the tree instead), matching pi's bash.
 			detached: process.platform !== "win32",
-			env: request.env ?? process.env,
+			// Pi 1.10's Windows runner reads this key. Pi 1.4 lacks the exported constant.
+			env: transport === "env" ? { ...env, PI_BASH_COMMAND: request.command } : env,
 			stdio: [commandFromStdin ? "pipe" : "ignore", "pipe", "pipe"],
 			windowsHide: true,
 		},
