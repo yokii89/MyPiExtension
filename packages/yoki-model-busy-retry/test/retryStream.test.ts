@@ -1,5 +1,5 @@
-import type { AssistantMessageEventStream } from "@earendil-works/pi-ai";
-import { describe, expect, it } from "vitest";
+import type { AssistantMessageEvent, AssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { describe, expect, it, vi } from "vitest";
 import type { BusyQueueHint } from "../busyError.ts";
 import {
 	type BusyRetryMode,
@@ -9,6 +9,7 @@ import {
 } from "../policy.ts";
 import { createBusyRetryStreamFn, type ProviderStreamSimple, waitWithAbort } from "../retryStream.ts";
 import {
+	assistantMessage,
 	BAD_GATEWAY_ERROR,
 	collect,
 	eventTypes,
@@ -93,6 +94,33 @@ describe("createBusyRetryStreamFn", () => {
 		expect(message.stopReason).toBe("stop");
 		expect(message.content).toEqual([{ type: "text", text: "served" }]);
 		expect(message.errorMessage).toBeUndefined();
+	});
+
+	it("keeps queue progress local to each stream even when a second request runs during a wait", async () => {
+		const planner = createBusyRetryPlanner();
+		const waits: number[] = [];
+		const queued = "10605 request queued, 4 ahead, retry-after-ms=120000";
+		const replies = [
+			rejectedStream(queued),
+			rejectedStream(queued),
+			rejectedStream(queued),
+			textStream(),
+			rejectedStream(queued),
+			textStream(),
+		];
+		const stream = createBusyRetryStreamFn({
+			delegate: () => replies.shift() ?? textStream(),
+			plan: planner.plan,
+			wait: async (ms) => {
+				waits.push(ms);
+				if (waits.length === 1) await collect(stream(...streamArgs));
+			},
+		});
+
+		await collect(stream(...streamArgs));
+		// The second stream completes both waits before the first stream resumes.
+		expect(waits).toEqual([30_000, 30_000, 60_000, 60_000]);
+		expect(planner.waitedMs).toBe(180_000);
 	});
 
 	it("retries 503 and related transient failures so only the served response is visible", async () => {
@@ -180,22 +208,92 @@ describe("createBusyRetryStreamFn", () => {
 		expect(message.provider).toBe("qoder-cn");
 	});
 
-	it("stops waiting when the request is aborted and forwards the aborted result", async () => {
-		const controller = new AbortController();
-		const responses = [rejectedStream(QUEUED_ERROR), rejectedStream("Aborted", "aborted")];
+	it("retries a thrown rejection and uses the latest Qoder queue hint", async () => {
 		let attempts = 0;
+		const waits: number[] = [];
 		const stream = createBusyRetryStreamFn({
-			delegate: (() => responses[Math.min(attempts++, responses.length - 1)]) as ProviderStreamSimple,
-			plan: (attempt, hint) => scheduled(attempt, 30_000, hint),
-			wait: async () => {
-				controller.abort();
+			delegate: () => {
+				attempts++;
+				if (attempts === 1) throw new Error("500 Internal Server Error");
+				if (attempts === 2) throw new Error(LONG_QUEUED_ERROR);
+				return textStream("served");
 			},
+			plan: createBusyRetryPlanner().plan,
+			wait: async (ms) => {
+				waits.push(ms);
+			},
+		});
+		const { events, message } = await collect(stream(...streamArgs));
+		expect(waits).toEqual([30_000, 51_250]);
+		expect(eventTypes(events)).toEqual(["start", "text_start", "text_delta", "text_end", "done"]);
+		expect(message.stopReason).toBe("stop");
+	});
+
+	it.each([false, true])("handles an iterator failure with output committed = %s", async (committed) => {
+		const partial = assistantMessage();
+		async function* broken(): AsyncGenerator<AssistantMessageEvent> {
+			yield { type: "start", partial };
+			if (committed) {
+				partial.content = [{ type: "text", text: "part" }];
+				yield { type: "text_start", contentIndex: 0, partial };
+				yield { type: "text_delta", contentIndex: 0, delta: "part", partial };
+			}
+			throw new Error("socket hang up");
+		}
+		const h = harness([broken() as unknown as AssistantMessageEventStream, textStream("served")], [1000]);
+		const { events, message } = await collect(h.stream());
+		expect(h.state.attempts).toBe(committed ? 1 : 2);
+		expect(eventTypes(events).filter((type) => type === "start")).toHaveLength(1);
+		expect(message.stopReason).toBe(committed ? "error" : "stop");
+		expect(message.content).toEqual([{ type: "text", text: committed ? "part" : "served" }]);
+	});
+
+	it("avoids replay when a provider returns an empty error after output", async () => {
+		const output = failedAfterTextStream("500 Internal Server Error");
+		const terminal = await output.result();
+		terminal.content = [];
+		const h = harness([output, textStream("unexpected")], [1000]);
+		const { events } = await collect(h.stream());
+		expect(eventTypes(events)).toEqual(["start", "text_start", "text_delta", "error"]);
+		expect(h.state.plans).toEqual([]);
+	});
+
+	it("does not dispatch a request that was already cancelled", async () => {
+		const h = harness([textStream("unexpected")]);
+		const { events, message } = await collect(h.stream({ signal: AbortSignal.abort() }));
+		expect(h.state.attempts).toBe(0);
+		expect(eventTypes(events)).toEqual(["error"]);
+		expect(message.stopReason).toBe("aborted");
+	});
+
+	it("treats a thrown AbortError as cancellation even when its text looks retryable", async () => {
+		const plan = vi.fn();
+		const stream = createBusyRetryStreamFn({
+			delegate: () => {
+				throw new DOMException("fetch failed", "AbortError");
+			},
+			plan,
+			wait: waitWithAbort,
+		});
+		const { message } = await collect(stream(...streamArgs));
+		expect(message.stopReason).toBe("aborted");
+		expect(plan).not.toHaveBeenCalled();
+	});
+
+	it("stops waiting on cancellation without calling the provider again", async () => {
+		const controller = new AbortController();
+		const delegate = vi.fn(() => rejectedStream(QUEUED_ERROR));
+		const stream = createBusyRetryStreamFn({
+			delegate,
+			plan: createBusyRetryPlanner().plan,
+			wait: waitWithAbort,
+			onWait: () => queueMicrotask(() => controller.abort()),
 		});
 		const { events, message } = await collect(stream(streamArgs[0], streamArgs[1], { signal: controller.signal }));
 
-		expect(attempts).toBe(2);
-		expect(eventTypes(events)).toEqual(["start", "error"]);
-		expect(message.stopReason).toBe("aborted");
+		expect(delegate).toHaveBeenCalledTimes(1);
+		expect(eventTypes(events)).toEqual(["error"]);
+		expect(message).toMatchObject({ stopReason: "aborted", provider: "qoder-cn", content: [] });
 	});
 });
 
@@ -290,6 +388,47 @@ describe("with the real planner and transient HTTP failures", () => {
 		});
 		return { stream, waits };
 	}
+
+	it("backs off on NewAPI hourly and concurrency limits without leaking failed attempts", async () => {
+		const { stream, waits } = transientStream([
+			rejectedStream(
+				"newapi API error (403): [Upstream service] Hourly rate limit exceeded for free models. Please try again in a few minutes.",
+			),
+			rejectedStream("newapi API error (403): [Upstream service] Too many concurrent requests"),
+			textStream("recovered"),
+		]);
+		const { events, message } = await collect(stream(streamArgs[0], streamArgs[1], undefined));
+
+		expect(waits).toEqual([30_000, 60_000]);
+		expect(eventTypes(events)).toEqual(["start", "text_start", "text_delta", "text_end", "done"]);
+		expect(message.stopReason).toBe("stop");
+	});
+
+	it("waits the minimum interval announced by a NewAPI tier limit", async () => {
+		const { stream, waits } = transientStream([
+			rejectedStream(
+				"newapi API error (403): [Upstream service] Rate limit exceeded for your tier (7 seconds between messages).",
+			),
+			textStream("recovered"),
+		]);
+		const { message } = await collect(stream(streamArgs[0], streamArgs[1], undefined));
+
+		expect(waits).toEqual([7_000]);
+		expect(message.stopReason).toBe("stop");
+	});
+
+	it("returns a persistent 500 once the run's wait budget is spent", async () => {
+		const errorMessage = "newapi API error (500): Internal Server Error";
+		const { stream, waits } = transientStream([
+			...Array.from({ length: 6 }, () => rejectedStream(errorMessage)),
+			textStream("unexpected extra attempt"),
+		]);
+		const { events, message } = await collect(stream(...streamArgs));
+
+		expect(waits).toEqual([30_000, 60_000, 60_000, 60_000, 30_000]);
+		expect(eventTypes(events)).toEqual(["start", "error"]);
+		expect(message.errorMessage).toBe(errorMessage);
+	});
 
 	it("backs off when a 503 reports no wait", async () => {
 		const { stream, waits } = transientStream([

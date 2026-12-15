@@ -12,12 +12,22 @@
  * immediately and Pi's agent-level retry (2s base) re-enters the same queue too early.
  */
 
-import { type AssistantMessage, isRetryableAssistantError } from "@earendil-works/pi-ai";
+import { type AssistantMessage, isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
 
 /** Qoder's saturated-model rejection code. */
 export const MODEL_BUSY_CODE = "10605";
 
+// NewAPI request IDs can contain a whole 10605 segment. Only accept a leading code,
+// a parenthesized provider code, or an explicit code field (including JSON).
+const BUSY_CODE_PATTERN = new RegExp(
+	String.raw`(?:^|\(|\bcode["']?(?:\s*[:=]|\s))\s*["']?${MODEL_BUSY_CODE}(?=$|[\s,):"'}])`,
+	"i",
+);
 const BUSY_TEXT_PATTERN = /(?:model is busy|request queued|isQueued)/i;
+
+// NewAPI gateways sometimes relay account errors with a transient HTTP status.
+const ACCOUNT_ERROR =
+	/invalid[ _-]api[ _-]?key|insufficient[ _-](?:user[ _-])?(?:balance|quota)|balance is too low|(?:余额|额度|配额)(?:不足|已用尽)|无效的?令牌/i;
 
 /**
  * Hints in the order they should win: an explicit millisecond value is more precise than
@@ -34,6 +44,7 @@ const RETRY_AFTER_HINTS: ReadonlyArray<{ readonly pattern: RegExp; readonly scal
 	waitKeyHint(/retry[-_]?after/, 1000),
 	waitKeyHint(/wait[-_]?time/, 1000),
 	{ pattern: /~\s*(\d+(?:\.\d+)?)\s*s(?:ec(?:onds?)?)?\s*wait/i, scale: 1000 },
+	{ pattern: /\b(\d+(?:\.\d+)?)\s+seconds?\s+between\s+(?:messages|requests)\b/i, scale: 1000 },
 ];
 
 /**
@@ -64,30 +75,51 @@ export function parseRetryAfterMs(errorMessage: string | undefined): number | un
  */
 export function isModelBusyError(errorMessage: string | undefined): boolean {
 	if (!errorMessage) return false;
-	const hasCode = errorMessage.includes(MODEL_BUSY_CODE);
+	// Gateways may embed the provider's JSON as an escaped string.
+	const hasCode = BUSY_CODE_PATTERN.test(errorMessage.replace(/\\"/g, '"'));
 	const hasText = BUSY_TEXT_PATTERN.test(errorMessage);
 	if (!hasCode && !hasText) return false;
 	return hasCode || parseRetryAfterMs(errorMessage) !== undefined;
 }
 
-/**
- * Whether a failed provider response can succeed on a later attempt.
- *
- * Queue rejections keep their own `10605` rule because they can omit wording Pi's generic
- * classifier recognizes. Everything else delegates to Pi's classifier, covering HTTP
- * 429/500/502/503/504, overloaded capacity, temporary service unavailability, upstream
- * failures and transport errors while still failing fast on auth, billing, quota and
- * context-limit errors.
- */
-export function isRetryableModelError(message: AssistantMessage): boolean {
-	if (message.stopReason !== "error") return false;
-	return isModelBusyError(message.errorMessage) || isRetryableAssistantError(message);
+/** NewAPI returns 403 for temporary throttling as well as permanent access failures. */
+export function isThrottled403(message: AssistantMessage): boolean {
+	const text = message.errorMessage;
+	if (message.stopReason !== "error" || !text || !/\b403\b/.test(text)) return false;
+	// Normalize the concurrency variant so Pi still applies its quota and billing exclusions.
+	const errorMessage = text.replace(/too many concurrent requests/i, "too many requests");
+	return (
+		/\b(?:rate[ _-]?limit(?:ed|ing)?|too many requests)\b/i.test(errorMessage) &&
+		isRetryableAssistantError({ ...message, errorMessage })
+	);
+}
+
+// Only match status positions. A queue position or retry-after-ms value can also be 400–403.
+const CLIENT_ERROR_STATUS = /(?:^|\b(?:HTTP|status|error|failed):?\s+|\()(400|401|403)\b/i;
+
+/** All wrapped providers use the same queue, throttling and transient failure rules. */
+export function isRetryableModelError(message: AssistantMessage, status?: number): boolean {
+	if (message.stopReason !== "error" || isContextOverflow(message)) return false;
+	// Use the transport status for classification only. Preserve the original terminal message.
+	const failure =
+		status === undefined ? message : { ...message, errorMessage: `HTTP ${status}: ${message.errorMessage ?? ""}` };
+	const text = failure.errorMessage;
+	if (!text || ACCOUNT_ERROR.test(text)) return false;
+
+	// A gateway can include transient wording such as "Upstream request failed" in a denial.
+	const denied = CLIENT_ERROR_STATUS.exec(text)?.[1];
+	if (denied) return denied === "403" && isThrottled403(failure);
+
+	// Check for a leading Qoder code before the synthetic HTTP prefix.
+	return isModelBusyError(message.errorMessage) || isRetryableAssistantError(failure);
 }
 
 /** Everything a saturated model said about the queue behind the rejection. */
 export interface BusyQueueHint {
 	/** Milliseconds until the queue says this request gets a slot. */
 	readonly waitMs?: number;
+	/** An HTTP minimum takes precedence over the queue's estimated wait. */
+	readonly fromHeader?: boolean;
 	/** Requests ahead of this one, when the provider reported a position. */
 	readonly ahead?: number;
 }
@@ -103,8 +135,10 @@ export interface BusyQueueHint {
 const AHEAD_PATTERN = /([\d,]{1,15})\s+ahead\b/i;
 
 /** Read the announced wait and the queue position out of a busy failure. */
-export function parseBusyQueueHint(errorMessage: string | undefined): BusyQueueHint {
+export function parseBusyQueueHint(errorMessage: string | undefined, headerWaitMs?: number): BusyQueueHint {
 	const match = AHEAD_PATTERN.exec(errorMessage ?? "");
 	const ahead = match ? Number(match[1].replace(/,/g, "")) : undefined;
-	return { waitMs: parseRetryAfterMs(errorMessage), ahead: Number.isFinite(ahead) ? ahead : undefined };
+	const position = Number.isFinite(ahead) ? ahead : undefined;
+	if (headerWaitMs !== undefined) return { waitMs: headerWaitMs, ahead: position, fromHeader: true };
+	return { waitMs: parseRetryAfterMs(errorMessage), ahead: position };
 }

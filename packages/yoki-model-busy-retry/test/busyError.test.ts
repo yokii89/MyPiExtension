@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	isModelBusyError,
 	isRetryableModelError,
+	isThrottled403,
 	MODEL_BUSY_CODE,
 	parseBusyQueueHint,
 	parseRetryAfterMs,
@@ -37,12 +38,28 @@ describe("parseRetryAfterMs", () => {
 		expect(parseRetryAfterMs("Qoder API request failed: 503 Service Unavailable, Retry-After: 20")).toBe(20_000);
 		expect(parseRetryAfterMs('{"retry_after":"1.5"}')).toBe(1500);
 		expect(parseRetryAfterMs("retry_after_ms=2500")).toBe(2500);
+		expect(parseRetryAfterMs("7 seconds between messages, Retry-After: 12")).toBe(12_000);
 	});
 
 	it("ignores a zero or unparsable wait", () => {
 		expect(parseRetryAfterMs("retry-after-ms=0")).toBeUndefined();
 		expect(parseRetryAfterMs("model is busy 10605")).toBeUndefined();
 		expect(parseRetryAfterMs(undefined)).toBeUndefined();
+	});
+});
+
+describe("isThrottled403", () => {
+	it.each([
+		["newapi API error (403): Hourly rate limit exceeded for free models", true],
+		["newapi API error (403): Rate limit exceeded for your tier (7 seconds between messages).", true],
+		["403: Too many concurrent requests", true],
+		["newapi API error (403): Forbidden", false],
+		["403: insufficient_quota (rate limit exceeded)", false],
+		["newapi API error (429): Rate limit exceeded", false],
+		["newapi API error (503): Service unavailable", false],
+	])("classifies %s", (errorMessage, expected) => {
+		const message = assistantMessage({ provider: "newapi", stopReason: "error", errorMessage });
+		expect(isThrottled403(message)).toBe(expected);
 	});
 });
 
@@ -55,7 +72,10 @@ describe("isRetryableModelError", () => {
 			"Qoder API request failed: 503 Service Unavailable. Response: upstream busy",
 			"Qoder API request failed: 502 Bad Gateway",
 			"Upstream status 500: internal error",
+			"500 Internal Server Error, retry-after-ms=400",
+			"Qoder model is busy: request queued (10605, 403 ahead, ~30s wait)",
 			"Upstream status 504: gateway timeout",
+			"upstream_error: Upstream request failed",
 			"Qoder API request failed: 429 Too Many Requests",
 			"overloaded_error: model is overloaded",
 			"The service is temporarily unavailable",
@@ -71,6 +91,14 @@ describe("isRetryableModelError", () => {
 		for (const message of [
 			"Qoder API request failed: 400 Bad Request",
 			"Qoder API request failed: 401 Unauthorized",
+			"Qoder API request failed: 400 Bad Request: upstream_error: Upstream request failed",
+			"HTTP 401: Upstream request failed",
+			"403: Forbidden: Upstream request failed",
+			"500: context_length_exceeded",
+			"500: check your billing plan",
+			"newapi API error (403): [Upstream service] Forbidden",
+			"newapi API error (403): invalid API key",
+			"403: insufficient_quota (rate limit exceeded)",
 			"insufficient_quota: check your billing plan",
 			"context_length_exceeded: 128000 max",
 			"Unknown Qoder model id: not-a-model",
@@ -79,7 +107,23 @@ describe("isRetryableModelError", () => {
 		}
 	});
 
+	it("preserves a leading Qoder code when a transport status is available", () => {
+		expect(isRetryableModelError(failed("10605 RESOURCE_LIMIT"), 409)).toBe(true);
+	});
+
+	it.each(["2026110610605789abc", "req-10605-abc", "req.10605.abc", "10605"])(
+		"does not treat NewAPI request ID %s as a queued request",
+		(id) => {
+			const errorMessage = `newapi API error (404): Model not found (request id: ${id})`;
+			expect(isModelBusyError(errorMessage)).toBe(false);
+			expect(
+				isRetryableModelError(assistantMessage({ provider: "newapi", stopReason: "error", errorMessage })),
+			).toBe(false);
+		},
+	);
+
 	it("never retries an aborted response, even when its text looks transient", () => {
+		expect(isRetryableModelError(failed("403: Too many concurrent requests", "aborted"))).toBe(false);
 		expect(isRetryableModelError(failed("Qoder API request failed: 503 Service Unavailable", "aborted"))).toBe(false);
 	});
 });
@@ -110,6 +154,24 @@ describe("isModelBusyError", () => {
 			expect(isModelBusyError(message), message).toBe(true);
 		}
 	});
+
+	it.each([
+		"10605",
+		"10605 RESOURCE_LIMIT",
+		"Qoder error code 10605",
+		'{"code":"10605"}',
+		'{"code":10605}',
+		String.raw`{"message":"{\"code\":\"10605\"}"}`,
+	])("accepts a Qoder code without a wait hint in %s", (message) => {
+		expect(isModelBusyError(message)).toBe(true);
+	});
+
+	it.each(["10605-abc", "code=10605.abc", '{"request_id":"10605"}', "10605abc", "106050"])(
+		"ignores unrelated fields and longer tokens in %s",
+		(message) => {
+			expect(isModelBusyError(message)).toBe(false);
+		},
+	);
 
 	it("recognizes a busy sentence that only carries a wait hint", () => {
 		expect(isModelBusyError("Server is request queued, retry-after-ms=8000")).toBe(true);

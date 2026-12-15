@@ -2,8 +2,8 @@
  * Installation: put the retry loop in front of every provider that can answer with a
  * saturated-model queue rejection or a transient HTTP/transport failure.
  *
- * Selection is by API id (`qoder-api`), not by provider id, so both Qoder regions and any
- * future id change are covered while gateways that never emit 10605 stay untouched.
+ * Both Qoder regions share `qoder-api`. NewAPI uses Pi's shared OpenAI protocols,
+ * so select it by provider id to leave other OpenAI-compatible gateways alone.
  *
  * Re-registering a provider merges over the previous registration, so passing only `api`
  * and `streamSimple` keeps the provider's models, OAuth and usage wiring intact. `api` is
@@ -14,17 +14,15 @@ import type { ExtensionAPI, ModelRegistry } from "@earendil-works/pi-coding-agen
 import type { BusyRetryDecision, BusyRetryPlanner } from "./policy.ts";
 import { createBusyRetryStreamFn, type ProviderStreamSimple, waitWithAbort } from "./retryStream.ts";
 
-/** Provider APIs that report a saturated model as a queued `10605` rejection or transient 503/5xx. */
-const BUSY_RETRY_APIS: ReadonlySet<string> = new Set(["qoder-api"]);
-
 type RegisterProvider = Pick<ExtensionAPI, "registerProvider">["registerProvider"];
-type ProviderConfigs = Pick<ModelRegistry, "getRegisteredProviderConfig" | "getRegisteredProviderIds">;
+type ProviderConfigs = Pick<ModelRegistry, "getRegisteredProviderConfig" | "getRegisteredProviderIds" | "getProvider">;
 
-/** Identity of every wrapper this extension installed, so re-install is a no-op. */
-const installed = new WeakMap<ProviderStreamSimple, true>();
+/** Only Pi's built-in dispatcher can be reused across different model APIs. */
+const installed = new WeakMap<ProviderStreamSimple, "builtin" | "custom">();
 
 export interface InstallBusyRetryDeps {
 	readonly registry: ProviderConfigs;
+	readonly model?: { provider: string; api: string };
 	readonly register: RegisterProvider;
 	readonly plan: BusyRetryPlanner["plan"];
 	readonly onWait?: (decision: BusyRetryDecision) => void;
@@ -43,18 +41,31 @@ export function installBusyRetryWrapping(deps: InstallBusyRetryDeps): string[] {
 	const wrapped: string[] = [];
 	for (const providerId of deps.registry.getRegisteredProviderIds()) {
 		const config = deps.registry.getRegisteredProviderConfig(providerId);
-		const delegate = config?.streamSimple;
-		if (!config?.api || !delegate) continue;
-		if (!BUSY_RETRY_APIS.has(config.api)) continue;
-		if (installed.has(delegate)) continue;
-		const streamSimple = createBusyRetryStreamFn({
-			delegate,
-			plan: deps.plan,
-			wait: waitWithAbort,
-			onWait: deps.onWait,
-		});
-		installed.set(streamSimple, true);
-		deps.register(providerId, { api: config.api, streamSimple });
+		const newApi = providerId === "newapi";
+		if (!config?.api || (!newApi && config.api !== "qoder-api")) continue;
+		const current = config.streamSimple;
+		const kind = current && installed.get(current);
+		// Pi invokes a registered stream only when its API matches the model. NewAPI's
+		// catalog can mix Responses and Chat Completions, each with an explicit API.
+		const builtin = newApi && (!current || kind === "builtin");
+		const api = builtin && deps.model?.provider === providerId ? deps.model.api : config.api;
+		if (current && kind) {
+			if (api === config.api) continue;
+			deps.register(providerId, { api, streamSimple: current });
+		} else {
+			// Capture the composed provider before registration. Looking it up during
+			// the request would route the retry back into its own wrapper.
+			const delegate = current ?? (builtin ? deps.registry.getProvider(providerId)?.streamSimple : undefined);
+			if (!delegate) continue;
+			const streamSimple = createBusyRetryStreamFn({
+				delegate,
+				plan: deps.plan,
+				wait: waitWithAbort,
+				onWait: deps.onWait,
+			});
+			installed.set(streamSimple, builtin ? "builtin" : "custom");
+			deps.register(providerId, { api, streamSimple });
+		}
 		wrapped.push(providerId);
 	}
 	return wrapped;

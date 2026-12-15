@@ -10,6 +10,7 @@
  * the number stops moving. A queue that clears when it said it would never reaches the
  * user as a failed model call.
  *
+ * NewAPI also uses HTTP 403 for temporary rate and concurrency limits.
  * The same wrapper backs off on transient HTTP/transport failures (503/502/504/500/429,
  * overloaded, service unavailable, upstream disconnects, ...) with the same bounded policy.
  */
@@ -29,10 +30,11 @@ export default function (pi: ExtensionAPI) {
 	let wrapped: string[] = [];
 	let last: BusyRetryDecision | undefined;
 
-	const install = (ctx: ExtensionContext) => {
+	const install = (ctx: ExtensionContext, model = ctx.model) => {
 		context = ctx;
 		const ids = installBusyRetryWrapping({
 			registry: ctx.modelRegistry,
+			model,
 			register: pi.registerProvider,
 			plan: planner.plan,
 			onWait: (decision) => {
@@ -50,8 +52,8 @@ export default function (pi: ExtensionAPI) {
 		planner.reset();
 		install(ctx);
 	});
-	pi.on("model_select", (_event, ctx) => {
-		install(ctx);
+	pi.on("model_select", (event, ctx) => {
+		install(ctx, event.model);
 	});
 
 	// "Did it intercept *my* queue failure?" is otherwise only answerable from the logs.
@@ -60,9 +62,11 @@ export default function (pi: ExtensionAPI) {
 		handler: async (_args, ctx) => {
 			const policy = planner.policy;
 			const lines = [
-				wrapped.length > 0 ? `wrapped: ${wrapped.join(", ")}` : "wrapped: nothing yet (no qoder-api provider seen)",
+				wrapped.length > 0
+					? `wrapped: ${wrapped.join(", ")}`
+					: "wrapped: nothing yet (no Qoder or NewAPI provider seen)",
 				`this run: waited ${seconds(planner.waitedMs)} of ${seconds(policy.maxWaitMsPerRun)}`,
-				last ? formatBusyRetryNotice(last, policy) : "no queue hit in this session yet",
+				last ? formatBusyRetryNotice(last, policy) : "no retry in this session yet",
 				`probe ${Math.round(policy.probeFraction * 100)}% of the announced wait, ` +
 					`${seconds(policy.minProbeMs)}-${seconds(policy.maxProbeMs)}, ` +
 					`up to ${policy.maxAttemptsPerRequest} per request`,

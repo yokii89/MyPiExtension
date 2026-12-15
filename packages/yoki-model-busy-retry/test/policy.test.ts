@@ -77,6 +77,15 @@ describe("createBusyRetryPlanner", () => {
 		expect(planner.plan(1, { waitMs: 900_000 })?.delayMs).toBe(60_000);
 	});
 
+	it("starts each request at a quarter of the estimate while keeping the run budget", () => {
+		const planner = clocked(DEFAULT_BUSY_RETRY_POLICY);
+		const queue = { waitMs: 120_000, ahead: 4 };
+		expect(planner.plan(1, queue)?.delayMs).toBe(30_000);
+		expect(planner.plan(1, queue)?.delayMs).toBe(30_000);
+		expect(planner.plan(2, queue)?.delayMs).toBe(60_000);
+		expect(planner.waitedMs).toBe(120_000);
+	});
+
 	it("doubles the share when the announced wait does not fall", () => {
 		const planner = clocked(longPolicy);
 		planner.plan(1, { waitMs: 205_000 });

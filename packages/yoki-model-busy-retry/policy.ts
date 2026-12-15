@@ -27,14 +27,10 @@ import type { BusyQueueHint } from "./busyError.ts";
 export type BusyRetryMode = "honor" | "probe";
 
 /** What the planner decided to do before the next attempt. */
-export interface BusyRetryDecision {
+export interface BusyRetryDecision extends BusyQueueHint {
 	readonly attempt: number;
 	readonly delayMs: number;
 	readonly mode: BusyRetryMode;
-	/** The wait the provider announced, when it announced one. */
-	readonly waitMs?: number;
-	/** Requests ahead of us, when the provider reported a queue position. */
-	readonly ahead?: number;
 	/** True when the run budget cut this wait short. */
 	readonly trimmed: boolean;
 }
@@ -81,9 +77,10 @@ export interface BusyRetryPlanner {
 	/**
 	 * The wait to take before `attempt` (1-based), or undefined when the request should fail
 	 * instead of waiting. `hint` is what this rejection said; it re-plans from scratch, it
-	 * does not add to the previous schedule.
+	 * does not add to the previous schedule. Each stream supplies a stable request key
+	 * so concurrent queues can share a wait budget without sharing their progress.
 	 */
-	plan(attempt: number, hint?: BusyQueueHint): BusyRetryDecision | undefined;
+	plan(attempt: number, hint?: BusyQueueHint, request?: object): BusyRetryDecision | undefined;
 }
 
 export interface BusyRetryPlannerDeps {
@@ -126,17 +123,21 @@ function scheduledWait(
 	return { delayMs, mode: delayMs >= promisedMs ? "honor" : "probe" };
 }
 
+interface QueueProgress {
+	waitMs: number;
+	at: number;
+	ahead?: number;
+	stalledProbes: number;
+}
+
 export function createBusyRetryPlanner(
 	policy: BusyRetryPolicy = DEFAULT_BUSY_RETRY_POLICY,
 	deps: BusyRetryPlannerDeps = {},
 ): BusyRetryPlanner {
 	const now = deps.now ?? (() => Date.now());
 	let waitedMs = 0;
-	/** The promise the last rejection made, when it made it, and the position it reported. */
-	let promisedMs: number | undefined;
-	let promisedAtMs = 0;
-	let ahead: number | undefined;
-	let stalledProbes = 0;
+	const defaultRequest = {};
+	let queues = new WeakMap<object, QueueProgress>();
 
 	return {
 		policy,
@@ -145,26 +146,35 @@ export function createBusyRetryPlanner(
 		},
 		reset() {
 			waitedMs = 0;
-			promisedMs = undefined;
-			promisedAtMs = 0;
-			ahead = undefined;
-			stalledProbes = 0;
+			queues = new WeakMap();
 		},
-		plan(attempt, hint) {
+		plan(attempt, hint, request = defaultRequest) {
 			if (attempt < 1 || attempt > policy.maxAttemptsPerRequest) return undefined;
 			const remainingMs = policy.maxWaitMsPerRun - waitedMs;
 			if (remainingMs < policy.minProbeMs) return undefined;
 
+			const previous = attempt > 1 ? queues.get(request) : undefined;
+			queues.delete(request);
+
+			// Retry-After is a minimum. Do not probe early or truncate it to fit the budget.
+			if (hint?.fromHeader && hint.waitMs !== undefined) {
+				const delayMs = floored(hint.waitMs, policy);
+				if (delayMs > remainingMs || delayMs > policy.maxServerHintMs) return undefined;
+				waitedMs += delayMs;
+				return { ...hint, attempt, delayMs, mode: "honor", trimmed: false };
+			}
+
 			const nextPromise = boundedWait(hint?.waitMs, policy);
 			const nextAhead = typeof hint?.ahead === "number" && Number.isFinite(hint.ahead) ? hint.ahead : undefined;
-			if (nextPromise !== undefined && promisedMs !== undefined) {
+			let stalledProbes = 0;
+			if (nextPromise !== undefined && previous) {
 				// Progress is measured against the real time since that promise — our sleep, plus
 				// whatever the request in between took. A queue that answered in between is a queue
 				// that moved. A position that grew is never progress: re-asking pushed us back.
-				const keptMs = promisedMs - nextPromise;
-				const elapsedMs = Math.max(0, now() - promisedAtMs);
-				const grew = nextAhead !== undefined && ahead !== undefined && nextAhead >= ahead;
-				stalledProbes = keptMs < elapsedMs * policy.drainRatio || grew ? stalledProbes + 1 : 0;
+				const keptMs = previous.waitMs - nextPromise;
+				const elapsedMs = Math.max(0, now() - previous.at);
+				const grew = nextAhead !== undefined && previous.ahead !== undefined && nextAhead >= previous.ahead;
+				if (keptMs < elapsedMs * policy.drainRatio || grew) stalledProbes = previous.stalledProbes + 1;
 			}
 
 			// A queue that is not moving and whose own promise no longer fits what is left of
@@ -178,10 +188,8 @@ export function createBusyRetryPlanner(
 
 			waitedMs += delayMs;
 			if (nextPromise !== undefined) {
-				promisedMs = nextPromise;
-				promisedAtMs = now();
+				queues.set(request, { waitMs: nextPromise, at: now(), ahead: nextAhead, stalledProbes });
 			}
-			if (nextAhead !== undefined) ahead = nextAhead;
 			return { attempt, delayMs, mode: scheduled.mode, waitMs: hint?.waitMs, ahead: nextAhead, trimmed };
 		},
 	};
@@ -194,7 +202,10 @@ function seconds(ms: number): string {
 /** One-line, user-facing description of a wait the extension is about to take. */
 export function formatBusyRetryNotice(decision: BusyRetryDecision, policy: BusyRetryPolicy): string {
 	const queue: string[] = [];
-	if (decision.waitMs !== undefined) queue.push(`queue asked ${seconds(decision.waitMs)}`);
+	if (decision.waitMs !== undefined) {
+		const source = decision.fromHeader ? "Retry-After" : "queue asked";
+		queue.push(`${source} ${seconds(decision.waitMs)}`);
+	}
 	if (decision.ahead !== undefined) queue.push(`${decision.ahead} ahead`);
 	if (decision.trimmed) queue.push(`only ${seconds(decision.delayMs)} of budget left`);
 	if (queue.length === 0) queue.push("no wait reported");

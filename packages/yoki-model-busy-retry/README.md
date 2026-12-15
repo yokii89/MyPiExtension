@@ -13,10 +13,15 @@ it (25% → 51s), re-sends, and re-plans from whatever the queue says next. A qu
 said it would never surfaces as a failed model call — and one that lies costs us one short probe,
 not the whole turn.
 
-The same loop also backs off on HTTP `503`, `502`, `504`, `500`, `429`, overloaded capacity, temporary
-service unavailability, and upstream/network failures. When the failure text carries a wait such as
-`Retry-After: 30` it is honored; without one, the fallback ladder doubles from 30s to 60s. Deterministic
-failures (`400`, `401`, `403`, quota/billing, context length) still fail immediately.
+**NewAPI and Qoder use the same retry rules and share one wait budget per agent run.** The extension
+retries HTTP `429`, `500`, `502`, `503` and `504`, overloaded models, and transient network or upstream
+failures such as `upstream_error: Upstream request failed`, even when there is no HTTP status.
+It also recognizes Qoder's `10605` queue response and HTTP `403` rate or concurrency limits.
+Ordinary permission denials, quota or billing errors, and context overflows pass through immediately.
+
+An explicit `Retry-After` takes priority over a message interval such as `7 seconds between messages`.
+Without a wait hint, consecutive failures use 30s then 60s per retry. With the full 240s budget,
+a persistent `500` gets five retries after waits of 30s, 60s, 60s, 60s and 30s.
 
 ## Why the announced wait must not simply be slept
 
@@ -48,8 +53,8 @@ no error bubble, no lost prompt cache, and no second assistant message in histor
 pi install git:github.com/yokii89/MyPiExtension
 ```
 
-Zero setup. It only attaches to providers whose API is `qoder-api` (both Qoder regions) and leaves every
-other provider untouched.
+Zero setup. It wraps `qoder-api` (both Qoder regions) and the `newapi` provider. For NewAPI it follows
+the selected model's API (Chat Completions or Responses). Other OpenAI-compatible providers are unaffected.
 
 ## How it works
 
@@ -62,11 +67,10 @@ Each wrapped request runs this loop:
 1. Forward the provider's events as they arrive, but hold the `start` event back until the attempt
    produces content. The agent loop pushes a partial message at `start` and replaces it at the terminal
    event, so a swallowed attempt must never have announced itself.
-2. If the attempt ends in a retryable transient error (`10605` queue rejection, HTTP `429`/`500`/`502`/`503`/`504`,
-   overloaded/service unavailable, upstream or transport failure) **and produced no content**, read any
-   wait the failure announced (queue wait, `Retry-After`, ...), ask the planner for the next wait, sleep it,
-   and go back to 1. With no announced wait the planner uses exponential fallback. Once content is on the
-   wire the response is committed and the error is passed through unchanged.
+2. If the attempt ends in a retryable error **and produced no content**, read any wait hint from
+   the failure, ask the planner for the next wait, sleep it, and go back to 1. With no announced wait
+   the planner uses exponential backoff. Once content is on the wire the response is committed and the
+   error is passed through unchanged.
 3. Otherwise forward `done`/`error` and finish — Pi's own retry still runs on top if we give up, and
    each of those retries re-enters this loop. That is why the run budget is shared, not per request.
 

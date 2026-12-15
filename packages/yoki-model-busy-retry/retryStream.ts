@@ -16,10 +16,11 @@
  * wait or falls back to exponential backoff. This loop only owns forwarding and sleep.
  */
 
-import { type AssistantMessageEvent, lazyStream } from "@earendil-works/pi-ai";
+import { type AssistantMessage, type AssistantMessageEvent, lazyStream } from "@earendil-works/pi-ai";
 import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
 import { isRetryableModelError, parseBusyQueueHint } from "./busyError.ts";
 import type { BusyRetryDecision, BusyRetryPlanner } from "./policy.ts";
+import { observeProviderResponse } from "./providerResponse.ts";
 
 type StartEvent = Extract<AssistantMessageEvent, { type: "start" }>;
 type ErrorEvent = Extract<AssistantMessageEvent, { type: "error" }>;
@@ -57,37 +58,97 @@ export function createBusyRetryStreamFn(deps: BusyRetryStreamDeps): ProviderStre
 	return (model, context, options) => lazyStream(model, async () => replayAttempts(deps, model, context, options));
 }
 
+/** Exceptions and cancellations can occur before the provider creates a message. */
+function failureEvent(
+	model: Parameters<ProviderStreamSimple>[0],
+	reason: ErrorEvent["reason"],
+	errorMessage: string,
+	partial?: AssistantMessage,
+): ErrorEvent {
+	const base = partial ?? {
+		role: "assistant" as const,
+		content: [],
+		api: model.api,
+		provider: model.provider,
+		model: model.id,
+		timestamp: Date.now(),
+		usage: {
+			input: 0,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 0,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+	};
+	return { type: "error", reason, error: { ...base, stopReason: reason, errorMessage } };
+}
+
 async function* replayAttempts(
 	deps: BusyRetryStreamDeps,
 	...params: Parameters<ProviderStreamSimple>
 ): AsyncGenerator<AssistantMessageEvent, void, undefined> {
 	const [model, context, options] = params;
+	const request = {};
 	let attempt = 0;
 	for (;;) {
-		const inner = deps.delegate(model, context, options);
-		let pendingStart: StartEvent | undefined;
-		let failure: ErrorEvent | undefined;
-		for await (const event of inner) {
-			if (event.type === "start") {
-				pendingStart = event;
-				continue;
-			}
-			if (event.type === "error") {
-				failure = event;
-				break;
-			}
-			if (pendingStart) {
-				yield pendingStart;
-				pendingStart = undefined;
-			}
-			yield event;
+		if (options?.signal?.aborted) {
+			yield failureEvent(model, "aborted", "Aborted");
+			return;
 		}
-		if (!failure) return;
 
-		const hint = parseBusyQueueHint(failure.error.errorMessage);
+		const response = observeProviderResponse(options, model.provider === "newapi");
+		let pendingStart: StartEvent | undefined;
+		let committed: AssistantMessage | undefined;
+		let failure: ErrorEvent | undefined;
+		try {
+			const inner = deps.delegate(model, context, response.options);
+			for await (const event of inner) {
+				if (event.type === "start") {
+					pendingStart = event;
+					continue;
+				}
+				if (event.type === "error") {
+					failure = event;
+					break;
+				}
+				if (pendingStart) {
+					yield pendingStart;
+					pendingStart = undefined;
+				}
+				if (event.type === "done") {
+					yield event;
+					return;
+				}
+				committed = event.partial;
+				yield event;
+			}
+		} catch (error) {
+			response.onThrow(error);
+			const cause = error && typeof error === "object" ? error : undefined;
+			const reason = cause && "name" in cause && cause.name === "AbortError" ? "aborted" : "error";
+			const text = cause && "message" in cause ? String(cause.message) : String(error);
+			failure = failureEvent(model, reason, text, committed ?? pendingStart?.partial);
+		}
+		// A stream that closes without a terminal event would leave result() pending forever.
+		failure ??= failureEvent(
+			model,
+			"error",
+			"Stream ended before a terminal response event",
+			committed ?? pendingStart?.partial,
+		);
+		if (options?.signal?.aborted && failure.reason !== "aborted") {
+			failure = failureEvent(model, "aborted", "Aborted", committed ?? failure.error);
+		}
+
 		const retryable =
-			failure.reason === "error" && failure.error.content.length === 0 && isRetryableModelError(failure.error);
-		const decision = retryable ? deps.plan(attempt + 1, hint) : undefined;
+			!committed &&
+			failure.reason === "error" &&
+			failure.error.content.length === 0 &&
+			isRetryableModelError(failure.error, response.status);
+		const decision = retryable
+			? deps.plan(attempt + 1, parseBusyQueueHint(failure.error.errorMessage, response.retryAfterMs), request)
+			: undefined;
 		if (!decision) {
 			// Nothing to hide any more: hand the caller the response it was always going to see.
 			if (pendingStart) yield pendingStart;
