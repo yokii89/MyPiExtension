@@ -9,12 +9,14 @@ import {
 } from "../policy.ts";
 import { createBusyRetryStreamFn, type ProviderStreamSimple, waitWithAbort } from "../retryStream.ts";
 import {
+	BAD_GATEWAY_ERROR,
 	collect,
 	eventTypes,
 	failedAfterTextStream,
 	LONG_QUEUED_ERROR,
 	QUEUED_ERROR,
 	rejectedStream,
+	SERVICE_UNAVAILABLE_ERROR,
 	streamArgs,
 	textStream,
 } from "./support.ts";
@@ -93,6 +95,25 @@ describe("createBusyRetryStreamFn", () => {
 		expect(message.errorMessage).toBeUndefined();
 	});
 
+	it("retries 503 and related transient failures so only the served response is visible", async () => {
+		const h = harness(
+			[rejectedStream(SERVICE_UNAVAILABLE_ERROR), rejectedStream(BAD_GATEWAY_ERROR), textStream("recovered")],
+			[1000, 2000],
+		);
+		const { events, message } = await collect(h.stream());
+
+		expect(h.state.attempts).toBe(3);
+		expect(h.state.waits).toEqual([1000, 2000]);
+		expect(h.state.plans).toEqual([
+			{ attempt: 1, hint: { waitMs: undefined, ahead: undefined } },
+			{ attempt: 2, hint: { waitMs: undefined, ahead: undefined } },
+		]);
+		expect(eventTypes(events).filter((type) => type === "start")).toEqual(["start"]);
+		expect(message.stopReason).toBe("stop");
+		expect(message.content).toEqual([{ type: "text", text: "recovered" }]);
+		expect(message.errorMessage).toBeUndefined();
+	});
+
 	it("announces one response no matter how many attempts it took", async () => {
 		const h = harness([rejectedStream(QUEUED_ERROR), rejectedStream(QUEUED_ERROR), textStream("late")], [1000, 2000]);
 		const { events } = await collect(h.stream());
@@ -126,8 +147,8 @@ describe("createBusyRetryStreamFn", () => {
 		expect(h.state.plans).toEqual([]);
 	});
 
-	it("leaves failures that a wait cannot fix alone", async () => {
-		const h = harness([rejectedStream("Qoder API request failed: 502 Bad Gateway")], [1000]);
+	it("leaves deterministic failures that a wait cannot fix alone", async () => {
+		const h = harness([rejectedStream("Qoder API request failed: 400 Bad Request")], [1000]);
 		await collect(h.stream());
 
 		expect(h.state.attempts).toBe(1);
@@ -250,6 +271,48 @@ describe("with the real planner and a 205s queue", () => {
 		// The estimate halved while we slept, so the queue is honest and the probes stay cheap.
 		expect(waits).toEqual([51_250, 37_500]);
 		expect(message.content).toEqual([{ type: "text", text: "served" }]);
+	});
+});
+
+describe("with the real planner and transient HTTP failures", () => {
+	function transientStream(responses: AssistantMessageEventStream[]) {
+		let nowMs = 0;
+		const planner = createBusyRetryPlanner(DEFAULT_BUSY_RETRY_POLICY, { now: () => nowMs });
+		const waits: number[] = [];
+		let attempts = 0;
+		const stream = createBusyRetryStreamFn({
+			delegate: (() => responses[Math.min(attempts++, responses.length - 1)]) as ProviderStreamSimple,
+			plan: planner.plan,
+			wait: async (ms) => {
+				waits.push(ms);
+				nowMs += ms;
+			},
+		});
+		return { stream, waits };
+	}
+
+	it("backs off when a 503 reports no wait", async () => {
+		const { stream, waits } = transientStream([
+			rejectedStream(SERVICE_UNAVAILABLE_ERROR),
+			rejectedStream(SERVICE_UNAVAILABLE_ERROR),
+			rejectedStream(SERVICE_UNAVAILABLE_ERROR),
+			textStream("recovered"),
+		]);
+		const { message } = await collect(stream(streamArgs[0], streamArgs[1], undefined));
+
+		expect(waits).toEqual([30_000, 60_000, 60_000]);
+		expect(message.content).toEqual([{ type: "text", text: "recovered" }]);
+	});
+
+	it("honors Retry-After when a 503 announces one", async () => {
+		const { stream, waits } = transientStream([
+			rejectedStream("Qoder API request failed: 503 Service Unavailable. Retry-After: 12"),
+			textStream("recovered"),
+		]);
+		const { message } = await collect(stream(streamArgs[0], streamArgs[1], undefined));
+
+		expect(waits).toEqual([12_000]);
+		expect(message.stopReason).toBe("stop");
 	});
 });
 

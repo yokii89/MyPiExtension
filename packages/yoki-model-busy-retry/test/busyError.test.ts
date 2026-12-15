@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { isModelBusyError, MODEL_BUSY_CODE, parseBusyQueueHint, parseRetryAfterMs } from "../busyError.ts";
+import {
+	isModelBusyError,
+	isRetryableModelError,
+	MODEL_BUSY_CODE,
+	parseBusyQueueHint,
+	parseRetryAfterMs,
+} from "../busyError.ts";
+import { assistantMessage } from "./support.ts";
 
 const QUEUED =
 	"Qoder model is busy: request queued (10605 CALL_COUNT_LIMIT (premium), 4 ahead, ~30s wait, rate limit, retry-after-ms=30000)";
@@ -26,10 +33,54 @@ describe("parseRetryAfterMs", () => {
 		expect(parseRetryAfterMs('model is busy 10605 "retryAfterSeconds":2.5')).toBe(2500);
 	});
 
+	it("reads standard Retry-After and snake_case hints", () => {
+		expect(parseRetryAfterMs("Qoder API request failed: 503 Service Unavailable, Retry-After: 20")).toBe(20_000);
+		expect(parseRetryAfterMs('{"retry_after":"1.5"}')).toBe(1500);
+		expect(parseRetryAfterMs("retry_after_ms=2500")).toBe(2500);
+	});
+
 	it("ignores a zero or unparsable wait", () => {
 		expect(parseRetryAfterMs("retry-after-ms=0")).toBeUndefined();
 		expect(parseRetryAfterMs("model is busy 10605")).toBeUndefined();
 		expect(parseRetryAfterMs(undefined)).toBeUndefined();
+	});
+});
+
+describe("isRetryableModelError", () => {
+	const failed = (errorMessage: string, stopReason: "error" | "aborted" = "error") =>
+		assistantMessage({ stopReason, errorMessage });
+
+	it("recognizes HTTP 503 and related transient provider failures", () => {
+		for (const message of [
+			"Qoder API request failed: 503 Service Unavailable. Response: upstream busy",
+			"Qoder API request failed: 502 Bad Gateway",
+			"Upstream status 500: internal error",
+			"Upstream status 504: gateway timeout",
+			"Qoder API request failed: 429 Too Many Requests",
+			"overloaded_error: model is overloaded",
+			"The service is temporarily unavailable",
+			"fetch failed",
+			"socket hang up",
+			"10605 RESOURCE_LIMIT",
+		]) {
+			expect(isRetryableModelError(failed(message)), message).toBe(true);
+		}
+	});
+
+	it("leaves deterministic failures alone", () => {
+		for (const message of [
+			"Qoder API request failed: 400 Bad Request",
+			"Qoder API request failed: 401 Unauthorized",
+			"insufficient_quota: check your billing plan",
+			"context_length_exceeded: 128000 max",
+			"Unknown Qoder model id: not-a-model",
+		]) {
+			expect(isRetryableModelError(failed(message)), message).toBe(false);
+		}
+	});
+
+	it("never retries an aborted response, even when its text looks transient", () => {
+		expect(isRetryableModelError(failed("Qoder API request failed: 503 Service Unavailable", "aborted"))).toBe(false);
 	});
 });
 

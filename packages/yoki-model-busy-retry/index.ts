@@ -9,6 +9,9 @@
  * chase: sleep a share of it, re-ask, re-plan from the new number — and stop probing once
  * the number stops moving. A queue that clears when it said it would never reaches the
  * user as a failed model call.
+ *
+ * The same wrapper backs off on transient HTTP/transport failures (503/502/504/500/429,
+ * overloaded, service unavailable, upstream disconnects, ...) with the same bounded policy.
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";

@@ -1,7 +1,7 @@
 {
 	"name": "@yoki/yoki-model-busy-retry",
 	"version": "1.22.0",
-	"description": "Pi extension. Waits out a saturated model (Qoder 10605 request queued) by chasing the queue's own announced wait in probe slices instead of failing the turn.",
+	"description": "Pi extension. Waits out a saturated model (Qoder 10605 request queued) or transient provider failures (HTTP 503/5xx, overload, network) at the provider stream.",
 	"keywords": [
 		"pi-package",
 		"pi-extension",
@@ -9,6 +9,9 @@
 		"retry",
 		"backoff",
 		"rate-limit",
+		"503",
+		"5xx",
+		"transient-errors",
 		"qoder"
 	],
 	"type": "module",

@@ -43,6 +43,13 @@ export const streamArgs = [
 export const QUEUED_ERROR =
 	"Qoder model is busy: request queued (10605 CALL_COUNT_LIMIT (premium), 4 ahead, ~30s wait, rate limit, retry-after-ms=30000)";
 
+/** HTTP 503 from Qoder's request path, before the model produced any output. */
+export const SERVICE_UNAVAILABLE_ERROR =
+	"Qoder API request failed: 503 Service Unavailable. Response: upstream temporarily unavailable";
+
+/** A related transient gateway failure that should use the same backoff path. */
+export const BAD_GATEWAY_ERROR = "Qoder API request failed: 502 Bad Gateway";
+
 /**
  * The same rejection for a queue that is minutes deep: one blind wait for the announced
  * 205s would spend almost the whole run budget on a single estimate.

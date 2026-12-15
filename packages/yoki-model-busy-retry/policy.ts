@@ -1,5 +1,6 @@
 /**
- * Backoff for queued-model failures, driven by the wait the queue itself announced.
+ * Backoff for queued-model and transient provider failures, driven by any wait the
+ * provider announced.
  *
  * The old schedule slept the *whole* announced wait (a 205s queue burned 205s of a 240s
  * run budget in one blind guess, then re-entered 35s later and died). This one treats an
@@ -45,7 +46,7 @@ export interface BusyRetryPolicy {
 	readonly minProbeMs: number;
 	/** Ceiling for one wait while the estimate is still moving. */
 	readonly maxProbeMs: number;
-	/** Wait for a busy failure that carries no number; each later attempt doubles from it. */
+	/** Wait for a retryable failure that carries no number; each later attempt doubles from it. */
 	readonly fallbackDelayMs: number;
 	/** Ceiling for an announced wait we are willing to chase at all. */
 	readonly maxServerHintMs: number;

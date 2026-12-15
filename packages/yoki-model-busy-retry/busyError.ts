@@ -1,12 +1,18 @@
 /**
  * Recognition of "the model is busy, your request was queued" provider failures.
  *
+ * The retry loop also backs off on ordinary transient failures (HTTP 503/502/504,
+ * overload, upstream disconnects, ...), so the classifier below combines the queue-specific
+ * match with Pi's general assistant-error classifier.
+ *
  * Qoder answers a saturated model with code `10605` carried *inside* the SSE body, and
  * `pi-provider-qoder` turns it into an error whose text names the wait it was told to
  * keep (`retry-after-ms`, `retryAfterSeconds`, `~30s wait`). The provider cannot honor
  * that wait itself — its own busy loop is hard-capped at 5s — so the failure surfaces
  * immediately and Pi's agent-level retry (2s base) re-enters the same queue too early.
  */
+
+import { type AssistantMessage, isRetryableAssistantError } from "@earendil-works/pi-ai";
 
 /** Qoder's saturated-model rejection code. */
 export const MODEL_BUSY_CODE = "10605";
@@ -22,12 +28,11 @@ function waitKeyHint(key: RegExp, scale: number): { readonly pattern: RegExp; re
 }
 
 const RETRY_AFTER_HINTS: ReadonlyArray<{ readonly pattern: RegExp; readonly scale: number }> = [
-	waitKeyHint(/retry-after-ms/, 1),
-	waitKeyHint(/retryAfterMs/, 1),
+	waitKeyHint(/retry[-_]?after[-_]?ms/, 1),
 	{ pattern: /requested delay (\d+(?:\.\d+)?)\s*ms/i, scale: 1 },
-	waitKeyHint(/retry-after-seconds?/, 1000),
-	waitKeyHint(/retryAfterSeconds/, 1000),
-	waitKeyHint(/waitTime/, 1000),
+	waitKeyHint(/retry[-_]?after[-_]?seconds?/, 1000),
+	waitKeyHint(/retry[-_]?after/, 1000),
+	waitKeyHint(/wait[-_]?time/, 1000),
 	{ pattern: /~\s*(\d+(?:\.\d+)?)\s*s(?:ec(?:onds?)?)?\s*wait/i, scale: 1000 },
 ];
 
@@ -63,6 +68,20 @@ export function isModelBusyError(errorMessage: string | undefined): boolean {
 	const hasText = BUSY_TEXT_PATTERN.test(errorMessage);
 	if (!hasCode && !hasText) return false;
 	return hasCode || parseRetryAfterMs(errorMessage) !== undefined;
+}
+
+/**
+ * Whether a failed provider response can succeed on a later attempt.
+ *
+ * Queue rejections keep their own `10605` rule because they can omit wording Pi's generic
+ * classifier recognizes. Everything else delegates to Pi's classifier, covering HTTP
+ * 429/500/502/503/504, overloaded capacity, temporary service unavailability, upstream
+ * failures and transport errors while still failing fast on auth, billing, quota and
+ * context-limit errors.
+ */
+export function isRetryableModelError(message: AssistantMessage): boolean {
+	if (message.stopReason !== "error") return false;
+	return isModelBusyError(message.errorMessage) || isRetryableAssistantError(message);
 }
 
 /** Everything a saturated model said about the queue behind the rejection. */

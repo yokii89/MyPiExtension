@@ -1,6 +1,6 @@
 /**
- * Installation: put the retry loop in front of every provider that answers a saturated
- * model with the queue rejection.
+ * Installation: put the retry loop in front of every provider that can answer with a
+ * saturated-model queue rejection or a transient HTTP/transport failure.
  *
  * Selection is by API id (`qoder-api`), not by provider id, so both Qoder regions and any
  * future id change are covered while gateways that never emit 10605 stay untouched.
@@ -14,7 +14,7 @@ import type { ExtensionAPI, ModelRegistry } from "@earendil-works/pi-coding-agen
 import type { BusyRetryDecision, BusyRetryPlanner } from "./policy.ts";
 import { createBusyRetryStreamFn, type ProviderStreamSimple, waitWithAbort } from "./retryStream.ts";
 
-/** Provider APIs that report a saturated model as a queued `10605` rejection. */
+/** Provider APIs that report a saturated model as a queued `10605` rejection or transient 503/5xx. */
 const BUSY_RETRY_APIS: ReadonlySet<string> = new Set(["qoder-api"]);
 
 type RegisterProvider = Pick<ExtensionAPI, "registerProvider">["registerProvider"];

@@ -3,7 +3,7 @@
  *
  * Wrapping `streamSimple` rather than reacting to Pi's own retry is the only way to own
  * the wait: extensions read settings but cannot write them, so `retry.baseDelayMs` stays
- * out of reach, and the queue rejection is not something a later event can un-fail.
+ * out of reach, and a failed provider call is not something a later event can un-fail.
  *
  * Consumers (pi-agent-core's loop) push a partial assistant message at `start` and
  * replace it at the terminal event, so a retried request must look like exactly one
@@ -11,14 +11,14 @@
  * a swallowed `error` is never forwarded. That is also why only a failure with no output
  * at all can be retried — once content is on the wire the response is already committed.
  *
- * The *timing* is not decided here: every rejection is read for what the queue said
+ * The *timing* is not decided here: every retryable rejection is read for what it said
  * (`busyError.ts`) and handed to the planner (`policy.ts`), which re-plans from the newest
- * number each time. This loop only owns the forwarding and the sleep.
+ * wait or falls back to exponential backoff. This loop only owns forwarding and sleep.
  */
 
 import { type AssistantMessageEvent, lazyStream } from "@earendil-works/pi-ai";
 import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
-import { isModelBusyError, parseBusyQueueHint } from "./busyError.ts";
+import { isRetryableModelError, parseBusyQueueHint } from "./busyError.ts";
 import type { BusyRetryDecision, BusyRetryPlanner } from "./policy.ts";
 
 type StartEvent = Extract<AssistantMessageEvent, { type: "start" }>;
@@ -86,9 +86,7 @@ async function* replayAttempts(
 
 		const hint = parseBusyQueueHint(failure.error.errorMessage);
 		const retryable =
-			failure.reason === "error" &&
-			failure.error.content.length === 0 &&
-			isModelBusyError(failure.error.errorMessage);
+			failure.reason === "error" && failure.error.content.length === 0 && isRetryableModelError(failure.error);
 		const decision = retryable ? deps.plan(attempt + 1, hint) : undefined;
 		if (!decision) {
 			// Nothing to hide any more: hand the caller the response it was always going to see.
