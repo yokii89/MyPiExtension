@@ -2,7 +2,7 @@ import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { describe, expect, it, vi } from "vitest";
 import { createBusyRetryPlanner } from "../policy.ts";
 import { createBusyRetryStreamFn, type ProviderStreamSimple } from "../retryStream.ts";
-import { collect, eventTypes, rejectedStream, streamArgs, textStream } from "./support.ts";
+import { collect, eventTypes, GATEWAY_CONCURRENCY_ERROR, rejectedStream, streamArgs, textStream } from "./support.ts";
 
 function withPlanner(delegate: ProviderStreamSimple) {
 	const planner = createBusyRetryPlanner();
@@ -38,12 +38,18 @@ describe("provider response handling", () => {
 			)
 			.mockResolvedValueOnce(Response.json({ error: { message: "Internal Server Error" } }, { status: 500 }))
 			.mockResolvedValueOnce(
+				Response.json(
+					{ error: { code: "gateway_concurrency_limit", message: GATEWAY_CONCURRENCY_ERROR } },
+					{ status: 403, headers: { "Retry-After": "15" } },
+				),
+			)
+			.mockResolvedValueOnce(
 				Response.json({ error: { message: "Forbidden" } }, { status: 403, headers: { "Retry-After": "10" } }),
 			);
 		const { stream, waits } = withPlanner(adapter.streamSimple);
 		const { events, message } = await collect(stream(model, streamArgs[1], { fetch, apiKey: "mock", maxRetries: 0 }));
-		expect(fetch).toHaveBeenCalledTimes(3);
-		expect(waits).toEqual([12_000, 60_000]);
+		expect(fetch).toHaveBeenCalledTimes(4);
+		expect(waits).toEqual([12_000, 60_000, 15_000]);
 		expect(eventTypes(events)).toEqual(["error"]);
 		expect(message.errorMessage).toContain("Forbidden");
 	});

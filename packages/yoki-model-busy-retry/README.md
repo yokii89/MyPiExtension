@@ -16,7 +16,9 @@ not the whole turn.
 **NewAPI and Qoder use the same retry rules and share one wait budget per agent run.** The extension
 retries HTTP `429`, `500`, `502`, `503` and `504`, overloaded models, and transient network or upstream
 failures such as `upstream_error: Upstream request failed`, even when there is no HTTP status.
-It also recognizes Qoder's `10605` queue response and HTTP `403` rate or concurrency limits.
+It also recognizes Qoder's `10605` queue response, HTTP `403` rate or concurrency limits, and
+`gateway_concurrency_limit: Concurrency limit exceeded for account, please retry later`,
+even when the gateway supplies only the error code or message without an HTTP status.
 Ordinary permission denials, quota or billing errors, and context overflows pass through immediately.
 
 An explicit `Retry-After` takes priority over a message interval such as `7 seconds between messages`.

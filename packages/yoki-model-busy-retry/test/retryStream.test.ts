@@ -14,6 +14,7 @@ import {
 	collect,
 	eventTypes,
 	failedAfterTextStream,
+	GATEWAY_CONCURRENCY_ERROR,
 	LONG_QUEUED_ERROR,
 	QUEUED_ERROR,
 	rejectedStream,
@@ -166,14 +167,17 @@ describe("createBusyRetryStreamFn", () => {
 		expect(h.state.plans).toEqual([{ attempt: 1, hint: { waitMs: 30_000, ahead: 4 } }]);
 	});
 
-	it("never retries once content is on the wire", async () => {
-		const h = harness([failedAfterTextStream(QUEUED_ERROR)], [1000]);
-		const { events } = await collect(h.stream());
+	it.each([QUEUED_ERROR, GATEWAY_CONCURRENCY_ERROR])(
+		"never retries once content is on the wire: %s",
+		async (errorMessage) => {
+			const h = harness([failedAfterTextStream(errorMessage)], [1000]);
+			const { events } = await collect(h.stream());
 
-		expect(eventTypes(events)).toEqual(["start", "text_start", "text_delta", "error"]);
-		expect(h.state.attempts).toBe(1);
-		expect(h.state.plans).toEqual([]);
-	});
+			expect(eventTypes(events)).toEqual(["start", "text_start", "text_delta", "error"]);
+			expect(h.state.attempts).toBe(1);
+			expect(h.state.plans).toEqual([]);
+		},
+	);
 
 	it("leaves deterministic failures that a wait cannot fix alone", async () => {
 		const h = harness([rejectedStream("Qoder API request failed: 400 Bad Request")], [1000]);
@@ -404,6 +408,31 @@ describe("with the real planner and transient HTTP failures", () => {
 		expect(message.stopReason).toBe("stop");
 	});
 
+	it.each([false, true])("backs off on account concurrency limits (thrown = %s) and recovers", async (thrown) => {
+		const planner = createBusyRetryPlanner();
+		let attempts = 0;
+		const waits: number[] = [];
+		const stream = createBusyRetryStreamFn({
+			delegate: () => {
+				if (attempts++ >= 2) return textStream("recovered");
+				if (thrown) throw new Error(GATEWAY_CONCURRENCY_ERROR);
+				return rejectedStream(GATEWAY_CONCURRENCY_ERROR);
+			},
+			plan: planner.plan,
+			wait: async (ms) => {
+				waits.push(ms);
+			},
+		});
+		const { events, message } = await collect(stream(...streamArgs));
+
+		expect(attempts).toBe(3);
+		expect(waits).toEqual([30_000, 60_000]);
+		expect(eventTypes(events)).toEqual(["start", "text_start", "text_delta", "text_end", "done"]);
+		expect(message.stopReason).toBe("stop");
+		expect(message.content).toEqual([{ type: "text", text: "recovered" }]);
+		expect(message.errorMessage).toBeUndefined();
+	});
+
 	it("waits the minimum interval announced by a NewAPI tier limit", async () => {
 		const { stream, waits } = transientStream([
 			rejectedStream(
@@ -417,8 +446,10 @@ describe("with the real planner and transient HTTP failures", () => {
 		expect(message.stopReason).toBe("stop");
 	});
 
-	it("returns a persistent 500 once the run's wait budget is spent", async () => {
-		const errorMessage = "newapi API error (500): Internal Server Error";
+	it.each([
+		["HTTP 500", "newapi API error (500): Internal Server Error"],
+		["gateway concurrency limit", GATEWAY_CONCURRENCY_ERROR],
+	])("returns a persistent %s once the run's wait budget is spent", async (_label, errorMessage) => {
 		const { stream, waits } = transientStream([
 			...Array.from({ length: 6 }, () => rejectedStream(errorMessage)),
 			textStream("unexpected extra attempt"),

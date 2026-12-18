@@ -7,7 +7,7 @@ import {
 	parseBusyQueueHint,
 	parseRetryAfterMs,
 } from "../busyError.ts";
-import { assistantMessage } from "./support.ts";
+import { assistantMessage, GATEWAY_CONCURRENCY_ERROR } from "./support.ts";
 
 const QUEUED =
 	"Qoder model is busy: request queued (10605 CALL_COUNT_LIMIT (premium), 4 ahead, ~30s wait, rate limit, retry-after-ms=30000)";
@@ -53,6 +53,10 @@ describe("isThrottled403", () => {
 		["newapi API error (403): Hourly rate limit exceeded for free models", true],
 		["newapi API error (403): Rate limit exceeded for your tier (7 seconds between messages).", true],
 		["403: Too many concurrent requests", true],
+		[`newapi API error (403): ${GATEWAY_CONCURRENCY_ERROR}`, true],
+		["403: gateway_concurrency_limit", true],
+		["403: Concurrency limit exceeded for account, please retry later", true],
+		[`403: ${GATEWAY_CONCURRENCY_ERROR}; billing error`, false],
 		["newapi API error (403): Forbidden", false],
 		["403: insufficient_quota (rate limit exceeded)", false],
 		["newapi API error (429): Rate limit exceeded", false],
@@ -85,6 +89,38 @@ describe("isRetryableModelError", () => {
 		]) {
 			expect(isRetryableModelError(failed(message)), message).toBe(true);
 		}
+	});
+
+	it.each([
+		GATEWAY_CONCURRENCY_ERROR,
+		`模型调用失败${GATEWAY_CONCURRENCY_ERROR}`,
+		"gateway_concurrency_limit",
+		"Concurrency limit exceeded for account, please retry later",
+		'{"error":{"code":"gateway_concurrency_limit","message":"Please retry later"}}',
+	])("retries gateway concurrency limits with or without an HTTP status: %s", (errorMessage) => {
+		const message = failed(errorMessage);
+		for (const status of [undefined, 403, 429, 503]) {
+			expect(isRetryableModelError(message, status), `status ${status}`).toBe(true);
+		}
+		expect(message.errorMessage).toBe(errorMessage);
+	});
+
+	it.each([
+		"invalid API key",
+		"insufficient_quota",
+		"billing error",
+		"out of budget",
+		"quota exceeded",
+		"context_length_exceeded",
+	])("keeps permanent failure exclusions for concurrency errors: %s", (denial) => {
+		for (const status of [undefined, 403, 503]) {
+			expect(isRetryableModelError(failed(`${GATEWAY_CONCURRENCY_ERROR}; ${denial}`), status)).toBe(false);
+		}
+	});
+
+	it.each([400, 401])("keeps HTTP %s denials terminal even with concurrency wording", (status) => {
+		expect(isRetryableModelError(failed(GATEWAY_CONCURRENCY_ERROR), status)).toBe(false);
+		expect(isRetryableModelError(failed(`HTTP ${status}: ${GATEWAY_CONCURRENCY_ERROR}`))).toBe(false);
 	});
 
 	it("leaves deterministic failures alone", () => {
@@ -123,6 +159,7 @@ describe("isRetryableModelError", () => {
 	);
 
 	it("never retries an aborted response, even when its text looks transient", () => {
+		expect(isRetryableModelError(failed(GATEWAY_CONCURRENCY_ERROR, "aborted"))).toBe(false);
 		expect(isRetryableModelError(failed("403: Too many concurrent requests", "aborted"))).toBe(false);
 		expect(isRetryableModelError(failed("Qoder API request failed: 503 Service Unavailable", "aborted"))).toBe(false);
 	});

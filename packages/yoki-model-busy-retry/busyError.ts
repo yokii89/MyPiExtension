@@ -82,12 +82,20 @@ export function isModelBusyError(errorMessage: string | undefined): boolean {
 	return hasCode || parseRetryAfterMs(errorMessage) !== undefined;
 }
 
+/** Keep Pi's quota and billing exclusions when recognizing gateway concurrency limits. */
+function normalizeConcurrencyError(errorMessage: string): string {
+	return errorMessage.replace(
+		/\b(?:too many concurrent requests|gateway_concurrency_limit|concurrency limit exceeded)\b/gi,
+		"too many requests",
+	);
+}
+
 /** NewAPI returns 403 for temporary throttling as well as permanent access failures. */
 export function isThrottled403(message: AssistantMessage): boolean {
 	const text = message.errorMessage;
 	if (message.stopReason !== "error" || !text || !/\b403\b/.test(text)) return false;
 	// Normalize the concurrency variant so Pi still applies its quota and billing exclusions.
-	const errorMessage = text.replace(/too many concurrent requests/i, "too many requests");
+	const errorMessage = normalizeConcurrencyError(text);
 	return (
 		/\b(?:rate[ _-]?limit(?:ed|ing)?|too many requests)\b/i.test(errorMessage) &&
 		isRetryableAssistantError({ ...message, errorMessage })
@@ -111,7 +119,10 @@ export function isRetryableModelError(message: AssistantMessage, status?: number
 	if (denied) return denied === "403" && isThrottled403(failure);
 
 	// Check for a leading Qoder code before the synthetic HTTP prefix.
-	return isModelBusyError(message.errorMessage) || isRetryableAssistantError(failure);
+	return (
+		isModelBusyError(message.errorMessage) ||
+		isRetryableAssistantError({ ...failure, errorMessage: normalizeConcurrencyError(text) })
+	);
 }
 
 /** Everything a saturated model said about the queue behind the rejection. */

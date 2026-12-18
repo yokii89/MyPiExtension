@@ -47,6 +47,10 @@ export const QUEUED_ERROR =
 export const SERVICE_UNAVAILABLE_ERROR =
 	"Qoder API request failed: 503 Service Unavailable. Response: upstream temporarily unavailable";
 
+/** An account concurrency rejection that can arrive without an HTTP status or wait hint. */
+export const GATEWAY_CONCURRENCY_ERROR =
+	"gateway_concurrency_limit: Concurrency limit exceeded for account, please retry later";
+
 /** A related transient gateway failure that should use the same backoff path. */
 export const BAD_GATEWAY_ERROR = "Qoder API request failed: 502 Bad Gateway";
 
